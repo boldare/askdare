@@ -67,14 +67,14 @@ Or [try it first, in five minutes](#your-chatbot-in-five-minutes), without your 
 
 ## What you get
 
-[![What it does: answers from your documents with citations, your own tools, images and PDFs, voice input, and secure by default. Forms and leads, your team answering in the chat from Slack, and a console with costs, ratings, leads and handoffs. Also React, the AI SDK and AG-UI, MCP tools, HubSpot and Zendesk, tests for answers, prompt versions, your own Postgres, models on OpenRouter, and seven languages.](.github/assets/askdare-features.png)](https://askdare.vercel.app/#features)
+[![What it does: answers from your documents with citations, your own tools, images and PDFs, voice input, and secure by default. Forms and leads, your team answering in the chat from Slack or the admin console, and a console with costs, ratings, leads and handoffs. Also React, the AI SDK and AG-UI, MCP tools, HubSpot and Zendesk, tests for answers, prompt versions, your own Postgres, models from Anthropic and on OpenRouter, and seven languages.](.github/assets/askdare-features.png)](https://askdare.vercel.app/#features)
 
 - **It answers and acts:** from [your documents](docs/knowledge-base.md), with its sources, and with [your own tools](docs/tools.md), [MCP servers](docs/tools.md#tools-from-an-mcp-server) and [cards](docs/react.md#tool-cards). Visitors can send [images and PDFs](docs/attachments.md), [dictate](docs/voice-input.md) or click a [reply](docs/reply-options.md).
-- **It brings in your team:** [forms and leads](docs/forms.md), [handoff to a person](docs/handoff.md), [live chat from Slack](docs/handoff.md#live-chat), and tickets in [HubSpot](docs/handoff.md#hubspot) and [Zendesk](docs/handoff.md#zendesk).
+- **It brings in your team:** [forms and leads](docs/forms.md), [handoff to a person](docs/handoff.md), [live chat](docs/handoff.md#live-chat) from Slack or the admin console, and tickets in [HubSpot](docs/handoff.md#hubspot) and [Zendesk](docs/handoff.md#zendesk).
 - **It fits your site:** [one script tag](docs/embedding.md), [React components](docs/react.md), or your own chat on the [AI SDK](docs/ai-sdk.md) or [AG-UI](docs/ag-ui.md). Four [themes](docs/themes.md), seven [languages](docs/texts.md), [WCAG 2.2 AA](docs/accessibility.md).
-- **You stay in control:** an [admin console](docs/admin.md) ([open the demo](https://askdare.vercel.app/demo-console)), [tests for the answers](docs/eval.md), [prompt versions](docs/prompt-versions.md), [guardrails](docs/guardrails.md), limits and budgets, [your own Postgres](docs/own-your-data.md), and [models beyond OpenAI](docs/providers.md) through OpenRouter.
+- **You stay in control:** an [admin console](docs/admin.md) ([open the demo](https://askdare.vercel.app/demo-console)), [tests for the answers](docs/eval.md), [prompt versions](docs/prompt-versions.md), [guardrails](docs/guardrails.md), limits and budgets, [your own Postgres](docs/own-your-data.md), and [models beyond OpenAI](docs/providers.md): Claude from Anthropic, or others through OpenRouter.
 
-**New in 0.9:** live chat from Slack, tickets in HubSpot and Zendesk, bots on OpenRouter, and askdare behind the AI SDK and AG-UI. [What's new](docs/whats-new.md) has the rest.
+**New in 0.10:** Claude straight from Anthropic, a provider and a fallback model per bot, live chat answered in the admin console, and your own words for when nobody is available. [What's new](docs/whats-new.md) has the rest.
 
 ## Themes
 
@@ -110,6 +110,7 @@ Coming from `@boldare/openai-assistant`? It stopped working when OpenAI shut dow
 | [`@boldare/askdare-slack`](packages/askdare-slack) | Live chat in a Slack thread after a handoff: your team answers the visitor from Slack and ends the chat with a ✅ |
 | [`@boldare/askdare-ai-sdk`](packages/askdare-ai-sdk) | askdare's backend behind the Vercel AI SDK's `useChat`: a transport for a chat built with the AI SDK, AI Elements or assistant-ui |
 | [`@boldare/askdare-ag-ui`](packages/askdare-ag-ui) | askdare's backend behind AG-UI clients: an agent for assistant-ui's AG-UI runtime or CopilotKit |
+| [`@boldare/askdare-anthropic`](packages/askdare-anthropic) | Bots on Claude, straight from Anthropic's API with its official SDK: text, tools, reply options, attachments, knowledge, the eval grader, prompt caching and `doctor` |
 
 ## Requirements
 

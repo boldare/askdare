@@ -4,6 +4,7 @@ import type { AdminDashboard, AdminRole } from '../admin/dashboard';
 import type { AdminStore } from '../admin/port';
 import { isBasePath } from '../base-path';
 import { type BotHandle, botOf, compactionWarnings } from '../bot/define-bot';
+import type { BotModel } from '../bot/model-settings';
 import { checkHostedTools } from '../bot/web-search';
 import type { ConversationStore } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
@@ -11,7 +12,6 @@ import { AskdareError, forLog } from '../errors';
 import { FILE_RETENTION_DAYS } from '../files/attachments';
 import type { FileStore } from '../files/port';
 import type { ChatLeadReport } from '../forms/lead-report';
-import type { ModelGateway } from '../gateway';
 import {
   FONT_FILES,
   FONTS_CSS,
@@ -29,17 +29,25 @@ import type { HandoffTransport } from '../handoff/report';
 import { getClientIp, type TrustProxy } from '../limits/client-ip';
 import { createLimits } from '../limits/limits';
 import { memoryStore, type RateLimitStore } from '../limits/store';
+import { checkBotOnAdapter } from '../model/adapter-checks';
+import type { ModelProvider } from '../model/model-provider';
 import { openaiConversations } from '../openai/conversations';
-import { createOpenAIGateway } from '../openai/gateway';
-import { createProfileGateway } from '../openai/profiles/gateway';
-import { type ModelProvider, resolveProvider } from '../openai/profiles/model-provider';
-import { checkBotOnProvider, unconfiguredModels } from '../openai/profiles/startup';
+import { resolveHandle } from '../openai/profiles/model-provider';
+import {
+  checkBotOnProvider,
+  type ProviderSetup,
+  unconfiguredModels,
+} from '../openai/profiles/startup';
 import type { ErrorCode } from '../protocol/events';
 import { memoryTurnLog } from '../resume/memory-turn-log';
 import type { TurnEventLog } from '../resume/turn-log';
 import { createIdentityVerifier, type IdentityVerifier } from '../security/identity';
 import { createTokenService, type TokenService } from '../security/tokens';
 import { type AdminWriter, adminWriter } from '../server/admin-records';
+import {
+  type ChatHandlerAdminConsoleLiveOptions,
+  resolveConsoleLive,
+} from '../server/console-live';
 import { type EvalOptions, resolveEvalOptions } from '../server/eval';
 import { explain, TROUBLESHOOTING } from '../server/explain';
 import type { ChatFeedbackReport } from '../server/feedback-report';
@@ -48,6 +56,9 @@ import { hookError } from '../server/stream-turn';
 import { type ChatSweepOptions, type ChatSweepResult, createSweep } from '../server/sweep';
 import type { ChatTranscriptReport } from '../server/transcript-report';
 import type { ChatUsageReport } from '../server/usage-report';
+import { type MessageTimes, resolveTimes } from '../times/options';
+import { botGateways } from './bot-gateways';
+import { checkServices } from './services';
 
 /** OpenAI's limit on the files of one request, together (ADR-0037). */
 const MAX_REQUEST_FILE_BYTES = 50_000_000;
@@ -59,11 +70,39 @@ export interface ChatHandlerOptions {
   /** Default `process.env.OPENAI_API_KEY`. */
   readonly openaiApiKey?: string;
   /**
-   * The model provider the handler's bots run on, such as `openRouter()` (ADR-0042). OpenAI when
-   * unset. Another provider needs a `conversations` store that keeps items, and bots that use what
-   * only OpenAI has are refused here: see docs/providers.md. Not together with `openaiApiKey`.
+   * The model provider the bots run on (ADR-0042, ADR-0047): one for all, such as `openRouter()`,
+   * `openai({ apiKey })` or `modelProvider(adapter)` from `@boldare/askdare` for an adapter of your
+   * own (experimental), or a function that picks one for each bot from its ID. OpenAI with
+   * `OPENAI_API_KEY` when unset. A function runs for every operation that needs a model, and the
+   * bot answers `bot_unavailable` when it returns no provider, throws or takes longer than 10 s.
+   * A provider needs a `conversations` store that keeps items, and bots that use what it lacks are
+   * refused at startup, or with a function when they first get that provider: see
+   * docs/providers.md. Not together with `openaiApiKey`.
    */
-  readonly provider?: ModelProvider;
+  readonly provider?:
+    | ModelProvider
+    | ((context: { readonly botId: string }) => ModelProvider | Promise<ModelProvider>);
+  /**
+   * Who transcribes dictations and who moderates texts (ADR-0047, decision 6), such as
+   * `{ transcription: openai({ apiKey }), moderation: openai({ apiKey }) }`, so that bots on a
+   * provider without them, such as `openRouter()`, keep `voice` and `moderation`. An entry serves
+   * every bot that uses it, bots on OpenAI included. Never implied: without an entry, a bot's own
+   * provider serves, and one that has no such service is refused. See docs/providers.md.
+   */
+  readonly services?: ChatHandlerServicesOptions;
+  /**
+   * Another model for a bot, which answers the rest of a turn when the bot's own model fails for a
+   * while (ADR-0047, decision 10). Off unless set. It gets `{ botId }` only, and returns `{
+   * provider, model }`, or undefined for a bot without one. It applies only when the bot's provider
+   * calls the failure of the turn's first model call temporary, such as a rate limit, a server
+   * error, an overload, a timeout or a lost connection, before anything reached the visitor and
+   * before any tool ran. It lasts for that turn: the next one tries the bot's own model first. It
+   * needs a `conversations` store that keeps items, and `files` for bots with attachments. The
+   * conversation goes to that provider. See docs/providers.md.
+   */
+  readonly fallback?: (context: {
+    readonly botId: string;
+  }) => ChatHandlerFallback | undefined | Promise<ChatHandlerFallback | undefined>;
   /** Token secret, at least 32 characters. Default `process.env.CHAT_SECRET`. */
   readonly secret?: string;
   /** Former secrets still accepted during rotation. Default: comma-separated `process.env.CHAT_SECRET_PREVIOUS`. */
@@ -125,14 +164,20 @@ export interface ChatHandlerOptions {
    * Receives each request for a person (ADR-0030), such as `webhookHandoff()` or `emailHandoff()`.
    * Awaited, with a 10-second deadline: what it does decides what the visitor sees, and a throw or
    * the deadline means the request failed (`onError` gets the error's name only). Required when a
-   * bot turns `handoff` on. The report carries contact details: treat it as personal data.
+   * bot turns `handoff` on, unless `liveChannel` takes its requests, or `admin.console.live`
+   * answers a bot with `handoff.live`. It is also the notice of `admin.console.live`, unless
+   * `notify` says otherwise, for a bot whose live chats the `liveChannel` doesn't answer: without
+   * one, or with `handoff.live.answerIn: 'console'`. As that notice, a throw or the deadline fails
+   * the request only while nobody takes chats in the console, and the chat opens otherwise. The
+   * report carries contact details: treat it as personal data.
    */
   readonly onHandoff?: HandoffTransport;
   /**
    * Where live chats happen (ADR-0044), such as `slackLiveChannel()` from `@boldare/askdare-slack`.
-   * Required when a bot sets `handoff.live`. Its vendor calls `POST <basePath>/handoff/<name>`,
-   * which only the channel's `receive` authenticates. Bots without `live` use `onHandoff` when
-   * it is set, and this channel's one-way post otherwise.
+   * A bot with `handoff.live` needs it or `admin.console.live`, and a bot with
+   * `handoff.live.answerIn: 'channel'` needs it. Its vendor calls `POST <basePath>/handoff/<name>`,
+   * which only the channel's `receive` authenticates. Bots without `live` use `onHandoff` when it
+   * is set, and this channel's one-way post otherwise.
    */
   readonly liveChannel?: LiveChannel;
   /**
@@ -175,6 +220,33 @@ export interface ChatHandlerFilesOptions {
   readonly retentionDays?: number;
 }
 
+/**
+ * The providers of transcription and moderation (ADR-0047, decision 6). Only `openai()` serves
+ * them. A function gets `{ botId }` and returns one, with the rules of a `provider` function: it
+ * runs for each operation that needs the service, which answers `bot_unavailable` when it returns
+ * nothing or another provider, throws or takes longer than 10 s. See docs/providers.md.
+ */
+export interface ChatHandlerServicesOptions {
+  /** Transcribes the dictations of every bot with `voice`, whatever its provider. */
+  readonly transcription?:
+    | ModelProvider
+    | ((context: { readonly botId: string }) => ModelProvider | Promise<ModelProvider>)
+    | undefined;
+  /** Moderates the texts of every bot with `moderation`, whatever its provider. */
+  readonly moderation?:
+    | ModelProvider
+    | ((context: { readonly botId: string }) => ModelProvider | Promise<ModelProvider>)
+    | undefined;
+}
+
+/** The model a bot's turn moves to when the bot's own model fails for a while (ADR-0047, decision 10). */
+export interface ChatHandlerFallback {
+  /** Where it runs: openai(), openRouter() or modelProvider(). */
+  readonly provider: ModelProvider;
+  /** An ID, or an ID with its settings, as defineBot's `model` takes it. */
+  readonly model: string | BotModel;
+}
+
 export interface ChatHandlerAdminOptions {
   /** Where admin records live, such as `postgresAdminStore()` from `@boldare/askdare-postgres`. */
   readonly store?: AdminStore;
@@ -211,6 +283,18 @@ export interface ChatHandlerAdminConsoleOptions {
   readonly allow?: readonly string[] | Readonly<Record<string, AdminRole | ChatHandlerAdminUser>>;
   /** The stage 2 dashboard, such as `adminDashboard()` from `@boldare/askdare-admin`. Needs `store`. */
   readonly dashboard?: AdminDashboard;
+  /**
+   * Live chat answered from the console (ADR-0055), off unless set: `true` for every default, or
+   * an object of options. It lets console users write to visitors, for the bots with
+   * `handoff.live` unless their `answerIn` is `'channel'`. Needs `store` with `liveChats`. A value
+   * out of range or an unknown key stops the route from loading.
+   */
+  readonly live?: boolean | ChatHandlerAdminConsoleLiveOptions;
+  /**
+   * Where and how the console shows message times (ADR-0058): `show: 'all'` by default, the other
+   * fields as for the chat. A bad value stops the route from loading.
+   */
+  readonly times?: boolean | 'live' | 'all' | MessageTimes;
 }
 
 /** One server error, as `onError` receives it. */
@@ -323,7 +407,6 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
   if (duplicate) throw new TypeError(`[askdare] Duplicate bot id "${duplicate}".`);
   if (ids.length === 0) throw new TypeError('[askdare] Define at least one bot.');
 
-  let gateway: ModelGateway | undefined;
   /** null: no IDENTITY_SECRET, so identity is off. */
   let identity: IdentityVerifier | null | undefined;
   let tokens: Promise<TokenService> | undefined;
@@ -343,25 +426,89 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     options.conversations ??
     openaiConversations(options.openaiApiKey === undefined ? {} : { apiKey: options.openaiApiKey });
   const bots = options.bots.map(botOf);
-  const provider = options.provider === undefined ? undefined : resolveProvider(options.provider);
-  if (provider) {
+  const option = options.provider;
+  const resolver = typeof option === 'function' ? option : undefined;
+  const provider =
+    option === undefined || typeof option === 'function' ? undefined : resolveHandle(option);
+  const services = checkServices(options.services);
+  const setup = (): ProviderSetup => ({
+    conversations: options.conversations,
+    files: options.files !== undefined,
+    eval: options.eval && resolveEvalOptions(options.eval),
+    services: {
+      transcription: services.transcription !== undefined,
+      moderation: services.moderation !== undefined,
+    },
+  });
+  if (resolver || provider) {
     if (options.openaiApiKey !== undefined) {
       throw new TypeError(
-        `[askdare] openaiApiKey and provider can't be set together: the bots run on ${provider.profile.label}, so the OpenAI key would be unused. Remove one of them.`,
+        `[askdare] openaiApiKey and provider can't be set together: ${
+          resolver
+            ? "the provider function picks each bot's provider and key"
+            : provider?.kind === 'openai'
+              ? 'the bots run on openai(), which has its own apiKey option'
+              : `the bots run on ${provider?.label}`
+        }, so the OpenAI key would be unused. Remove one of them.`,
       );
     }
-    const setup = {
-      conversations: options.conversations,
-      files: options.files !== undefined,
-      eval: options.eval && resolveEvalOptions(options.eval),
-    };
-    for (const bot of bots) checkBotOnProvider(bot, provider.profile, setup);
+  }
+  if (resolver || provider?.kind === 'openai') {
+    // openaiConversations() keeps conversations with OPENAI_API_KEY, or its own apiKey.
+    const who = resolver ? 'A provider function' : 'provider: openai()';
+    if (options.conversations === undefined || historyReader(options.conversations) !== undefined) {
+      throw new TypeError(
+        `[askdare] ${who} needs a conversation store that keeps items, such as postgresConversations() from @boldare/askdare-postgres. openaiConversations() is tied to one key, not to the provider's.`,
+      );
+    }
+    // sweep() deletes files without knowing their bot, so it couldn't pick a key for OpenAI Files.
+    const attaching = options.files ? undefined : bots.find((bot) => bot.attachments);
+    if (attaching) {
+      throw new TypeError(
+        `[askdare] Bot "${attaching.id}" turns attachments on, which with ${resolver ? 'a provider function' : 'provider: openai()'} need files in createChatHandler, such as s3Files() from @boldare/askdare-s3: askdare can't delete OpenAI Files with the provider's key.`,
+      );
+    }
+  }
+  if (provider?.kind === 'profile') {
+    const known = setup();
+    for (const bot of bots) checkBotOnProvider(bot, provider.profile, known);
     const unconfigured = unconfiguredModels(bots, provider.profile);
     if (unconfigured !== undefined) console.warn(`[askdare] ${unconfigured}`);
-  } else {
+  } else if (provider?.kind === 'adapter') {
+    const known = setup();
+    for (const bot of bots) checkBotOnAdapter(bot, provider.adapter, known);
+  } else if (!resolver) {
     // OpenAI hosts web search in its Responses API (ADR-0038, decision 3).
     checkHostedTools(bots, { webSearch: true });
   }
+  const { fallback } = options;
+  if (fallback !== undefined) {
+    if (typeof fallback !== 'function') {
+      throw new TypeError(
+        '[askdare] fallback must be a function that gets { botId } and returns { provider, model }, or undefined for a bot without a fallback.',
+      );
+    }
+    if (options.conversations === undefined || historyReader(options.conversations) !== undefined) {
+      throw new TypeError(
+        "[askdare] fallback needs a conversation store that keeps items, such as postgresConversations() from @boldare/askdare-postgres. A conversation kept at OpenAI can't continue on another model.",
+      );
+    }
+    const attaching = options.files ? undefined : bots.find((bot) => bot.attachments);
+    if (attaching) {
+      throw new TypeError(
+        `[askdare] Bot "${attaching.id}" turns attachments on, which with fallback need files in createChatHandler, such as s3Files() from @boldare/askdare-s3: files kept at OpenAI Files belong to one key.`,
+      );
+    }
+  }
+  // Each bot's provider, from a resolver, is checked when the bot first gets it, and so is its
+  // fallback's.
+  const gateways = botGateways({
+    provider: resolver ?? provider,
+    openaiApiKey: options.openaiApiKey,
+    setup,
+    services,
+    fallback,
+  });
   for (const warning of compactionWarnings(bots, historyReader(conversations) !== undefined)) {
     console.warn(`[askdare] ${warning}`);
   }
@@ -392,13 +539,14 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
           `[askdare] Bot "${bot.id}": attachments.maxPerConversation (${allowed.maxPerConversation}) must be at least maxPerMessage (${allowed.maxPerMessage}).`,
         );
       }
-      // Every turn replays every file, and OpenAI takes at most 50 MB of files per request.
+      // Every turn replays every file, and OpenAI takes at most 50 MB of files per request. It holds
+      // on every provider: a provider function's choice isn't known here.
       if (
         allowed &&
         allowed.maxPerConversation * Math.ceil(allowed.maxBytes / 3) * 4 > MAX_REQUEST_FILE_BYTES
       ) {
         throw new TypeError(
-          `[askdare] Bot "${bot.id}": attachments.maxPerConversation × maxBytes, Base64-encoded, must stay under OpenAI's 50 MB of files per request. Lower one of them.`,
+          `[askdare] Bot "${bot.id}": attachments.maxPerConversation × maxBytes, Base64-encoded, must stay under 50 MB, the most files OpenAI takes per request. It holds for every provider. Lower one of them.`,
         );
       }
     }
@@ -415,6 +563,14 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
   if (consoleOptions?.dashboard && !adminOptions?.store) {
     throw new TypeError('[askdare] admin.console.dashboard needs admin.store.');
   }
+  // The handler checks what it needs of the stores, the channel and the bots.
+  const consoleLive = resolveConsoleLive(consoleOptions?.live, {
+    onHandoff: options.onHandoff,
+    liveChannel: options.liveChannel !== undefined,
+  });
+  const consoleTimes = consoleOptions
+    ? resolveTimes(consoleOptions.times, 'admin.console.times', 'all')
+    : undefined;
   // Whether ADMIN_SECRET or `allow` is set, and `allow` itself, are checked by the console on its
   // first request, like the other secrets, so `next build` never needs them.
   const trustProxy = options.limits?.trustProxy ?? 'auto';
@@ -469,21 +625,6 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     }
     return secret;
   };
-  const createGateway = (): ModelGateway => {
-    if (provider) {
-      const { profile, apiKey } = provider;
-      const { keyVariable } = profile;
-      return createProfileGateway({
-        profile,
-        apiKey: required(apiKey ?? process.env[keyVariable], keyVariable),
-      });
-    }
-    return createOpenAIGateway({
-      apiKey: required(options.openaiApiKey ?? process.env['OPENAI_API_KEY'], 'OPENAI_API_KEY'),
-    });
-  };
-  const gatewayOf = (): ModelGateway => (gateway ??= createGateway());
-
   const handle = createRequestHandler({
     bots,
     basePath,
@@ -496,6 +637,11 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     // Neither: a failure is a state the visitor sees, and goes to onError by name.
     onHandoff: options.onHandoff,
     liveChannel: options.liveChannel,
+    // `onAction` can't break the console's request: a throw is logged by its name only.
+    consoleLive: consoleLive && {
+      ...consoleLive,
+      onAction: guard('admin.console.live.onAction', consoleLive.onAction),
+    },
     onLead: options.onLead,
     assets: {
       loaderJs: LOADER_JS,
@@ -518,8 +664,9 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
     conversations,
     files: fileOptions?.store,
     resume: turnLog,
-    gateway: gatewayOf,
-    provider: provider?.profile,
+    gateway: gateways.gatewayFor,
+    openaiFiles: gateways.openaiFiles,
+    ...(fallback ? { fallback: gateways.fallbackFor } : {}),
     eval: options.eval,
     admin: adminOptions
       ? {
@@ -532,6 +679,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
                 secret: adminSecret,
                 // Only when the console is on, so other apps never evaluate its assets.
                 assets: () => import('../generated/admin-console'),
+                times: consoleTimes,
               }
             : undefined,
         }
@@ -579,7 +727,7 @@ export function createChatHandler(options: ChatHandlerOptions): ChatHandlers {
 
   const sweep = createSweep({
     conversations,
-    gateway: gatewayOf,
+    gateway: gateways.openaiFiles,
     files: fileOptions ? { store: fileOptions.store, retentionDays: fileRetentionDays } : undefined,
     admin: writer ? { writer, retentionDays } : undefined,
     onError: report,

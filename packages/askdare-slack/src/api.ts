@@ -5,13 +5,20 @@ export const SLACK_API = 'https://slack.com/api/';
 
 /** The methods the adapter calls, and nothing else (ADR-0044, decision 8). */
 export type SlackMethod =
-  'chat.postMessage' | 'conversations.history' | 'conversations.replies' | 'users.info';
+  | 'chat.postMessage'
+  | 'conversations.history'
+  | 'conversations.replies'
+  | 'users.info'
+  | 'users.getPresence'
+  | 'dnd.info';
 
 /** Read methods take form fields; `chat.postMessage` takes JSON, which carries `metadata` as is. */
 const FORM_METHODS: ReadonlySet<SlackMethod> = new Set([
   'conversations.history',
   'conversations.replies',
   'users.info',
+  'users.getPresence',
+  'dnd.info',
 ]);
 const ERROR_CODE = /^[a-z0-9_]{1,64}$/;
 /** What to check, for the refusals a setup mistake causes. */

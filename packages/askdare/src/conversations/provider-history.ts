@@ -1,6 +1,7 @@
 import type { RepliesReader, UiReader } from '../gateway';
 import type { KnowledgeIndex } from '../knowledge/port';
 import type { HistoryMessage } from '../protocol/history';
+import type { HandoffArguments } from '../tools/handoff';
 import type { LiveState } from './handoff-notes';
 import type { FormOrigin } from './history';
 import type { ConversationStore } from './port';
@@ -39,6 +40,16 @@ export interface HistoryPage {
    * (ADR-0038), for the hash its fresh handle is bound to. Never sent to the client.
    */
   readonly waiting?: ReadonlyMap<string, string> | undefined;
+  /**
+   * The model's reason and summary, by the answer whose turn handed off. The console shows them.
+   * They never reach the visitor or an answer of `POST /history`.
+   */
+  readonly asked?: ReadonlyMap<string, HandoffArguments> | undefined;
+  /**
+   * The IDs of the visitor's messages to a person in a live chat, for the console only. Complete
+   * when the request asks for it with `toPerson`.
+   */
+  readonly toPerson?: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -72,6 +83,11 @@ export interface HistoryRequest {
    * on a newer page than its request shows it, rather than the state its own page knows.
    */
   readonly live?: LiveState | undefined;
+  /**
+   * The page's `toPerson` is complete: its first message has the note before it on the page too.
+   * May take one more read of the store, so only the console asks for it.
+   */
+  readonly toPerson?: boolean | undefined;
 }
 
 /** Reads one page of a conversation's visible messages, oldest first. */

@@ -25,6 +25,10 @@ const LIVE_READS_PER_MINUTE = 60;
 const LIVE_READS_PER_IP_PER_MINUTE = 600;
 /** Inbound requests a minute per IP: a vendor sends from a few addresses, a busy team often. */
 const INBOUND_PER_IP_PER_MINUTE = 600;
+/** A reply from the admin console is stored once within 10 minutes (ADR-0055, decision 1). */
+const CONSOLE_REPLY_WINDOW = 10 * MINUTE;
+/** Replies from the admin console a minute per user, so a stolen session stays small. */
+const CONSOLE_REPLIES_PER_MINUTE = 60;
 /** Dictations transcribing at once, per IP and per bot, which bounds how far parallel requests can overshoot. */
 const TRANSCRIPTIONS_IN_FLIGHT_PER_IP = 2;
 const TRANSCRIPTIONS_IN_FLIGHT_PER_BOT = 10;
@@ -74,9 +78,14 @@ export interface TurnLimitKeys {
   readonly inputChars: number;
   /** Server estimate for the attached files (from their handles). */
   readonly attachmentTokens?: number;
+  /** What the turn's first model call can write. Absent: the bot's `limits.maxOutputTokens`. */
+  readonly maxOutputTokens?: number | undefined;
 }
 
-export type EvalTurnLimitKeys = Pick<TurnLimitKeys, 'conversationId' | 'inputChars'>;
+export type EvalTurnLimitKeys = Pick<
+  TurnLimitKeys,
+  'conversationId' | 'inputChars' | 'maxOutputTokens'
+>;
 
 /** What an eval run's grader call may cost, for its reservation. */
 export interface EvalGradeLimitKeys {
@@ -141,10 +150,11 @@ export type SettledUsage = TokenUsage & { readonly partial?: true | undefined };
 /** Budget held for a turn in flight. Without `settle`, the estimate stays charged. */
 export interface TurnReservation {
   /**
-   * Holds the budget for one more model call of this turn, before a round of tool calls. False
-   * when a budget can't cover it: the turn must then answer without tools.
+   * Holds the budget for one more model call of this turn, before a round of tool calls, that may
+   * write `maxOutputTokens`, by default as much as the turn's first call. False when a budget
+   * can't cover it: the turn must then answer without tools.
    */
-  extend(): Promise<boolean>;
+  extend(maxOutputTokens?: number): Promise<boolean>;
   /**
    * Replaces the estimate with real usage once the turn completed, and remembers the history the
    * next turn replays: the input of the turn's last model call (`usage.inputTokens` when absent).
@@ -206,6 +216,11 @@ export interface Limits {
   /** Whether the conversation has a handoff left, read without counting. */
   handoffsLeft(bot: Bot, conversationId: string): Promise<boolean>;
   /**
+   * Whether the conversation has a handoff counted, read without counting: without one, no
+   * handoff's form can be open in it (ADR-0056, decision 2).
+   */
+  handoffTaken(conversationId: string): Promise<boolean>;
+  /**
    * A turn's web search counters (ADR-0038, decision 3): per bot, and per visitor or user and per
    * IP, a UTC day each. A search is counted when it starts and stays counted.
    */
@@ -266,6 +281,18 @@ export interface Limits {
    * be recorded, so a later request tries again.
    */
   claimLiveEnd(key: string): Promise<{ release(): Promise<void> } | undefined>;
+  /**
+   * Claims a reply from the admin console for 10 minutes (ADR-0055), so sending it again after a
+   * lost answer stores it once. Undefined when it was claimed already. The kill switch throws
+   * `bot_unavailable` first. Release it when nothing was stored, so a retry can.
+   */
+  claimConsoleReply(key: string): Promise<{ release(): Promise<void> } | undefined>;
+  /** Marks the reply under `key` as stored for 10 minutes, so a duplicate answers `stored`. */
+  markConsoleReply(key: string): Promise<void>;
+  /** Whether the reply under `key` is marked as stored. */
+  consoleReplyStored(key: string): Promise<boolean>;
+  /** One reply from the admin console: 60 a minute per user, then `rate_limited`. */
+  takeConsoleReply(subject: string): Promise<void>;
   /** File uploads: no tokens until sent (then reserved with the turn), but they use storage. */
   checkUpload(bot: Bot, keys: UploadLimitKeys): Promise<void>;
   /** Dictations: rate per visitor, then the longest allowed duration reserved against daily speech budgets. */
@@ -314,7 +341,7 @@ interface Budget {
 
 /**
  * Bounds what an anonymous visitor can cost (ADR-0004). Each turn first passes request-rate limits,
- * then reserves an estimate (expected input + `maxOutputTokens`) against the bot, per-IP and
+ * then reserves an estimate (expected input + what the call can write) against the bot, per-IP and
  * global daily budgets. The reservation is atomic, so concurrent turns can't overshoot, and it
  * stays charged when a turn is aborted or fails, so disconnecting early saves the attacker nothing.
  */
@@ -390,43 +417,50 @@ export function createLimits(options: LimitsOptions): Limits {
   const startTurn = async (
     bot: Bot,
     list: readonly Budget[],
-    keys: Pick<TurnLimitKeys, 'conversationId' | 'inputChars' | 'attachmentTokens'>,
+    keys: Pick<
+      TurnLimitKeys,
+      'conversationId' | 'inputChars' | 'attachmentTokens' | 'maxOutputTokens'
+    >,
     historyTokens: number,
   ): Promise<TurnReservation> => {
     const { limits } = bot;
-    const own =
+    const firstOutput = keys.maxOutputTokens ?? limits.maxOutputTokens;
+    const own = (output: number): number =>
       textTokens(keys.inputChars) +
-      limits.maxOutputTokens +
+      output +
       (keys.attachmentTokens ?? 0) +
       (bot.knowledge ? bot.knowledge.maxResults * SEARCH_RESULT_TOKENS : 0);
     // The content of every search the turn may run, once: `perTurn` bounds them across its calls
     // (ADR-0038, decision 3). Settled with the rest on real usage.
     const searches = bot.webSearch ? bot.webSearch.limits.perTurn * WEB_SEARCH_TOKENS : 0;
-    const perCall = historyTokens + own;
+    const perCall = (output: number): number => historyTokens + own(output);
     /**
-     * What one call holds of a budget. A long history can be more than a whole day's budget (a
-     * live chat of 100 long messages, or a low budget). Held in full it would refuse every turn,
-     * and only a turn's real usage corrects it. So it brings a turn to three quarters of each
-     * budget at most: a day that others began still has room for it, and never for two such turns
-     * at once. By each budget's own size, so the share of one address doesn't shrink what the
-     * bot's budget holds for many.
+     * What one call that may write `output` holds of a budget. A long history can be more than a
+     * whole day's budget (a live chat of 100 long messages, or a low budget). Held in full it would
+     * refuse every turn, and only a turn's real usage corrects it. So it brings a turn to three
+     * quarters of each budget at most: a day that others began still has room for it, and never
+     * for two such turns at once. By each budget's own size, so the share of one address doesn't
+     * shrink what the bot's budget holds for many.
      */
-    const callShare = ({ limit }: Budget): number =>
-      Math.min(perCall, Math.max(own, Math.floor(limit * 0.75) - searches));
-    const first = (budget: Budget): number => callShare(budget) + searches;
+    const callShare =
+      (output: number) =>
+      ({ limit }: Budget): number =>
+        Math.min(perCall(output), Math.max(own(output), Math.floor(limit * 0.75) - searches));
+    const first = (budget: Budget): number => callShare(firstOutput)(budget) + searches;
     await reserve(list, first);
     /** What the turn holds of each budget, until its real usage replaces it. */
     const reserved = new Map(list.map((budget) => [budget, first(budget)]));
 
     return {
-      async extend() {
+      async extend(maxOutputTokens = firstOutput) {
+        const share = callShare(maxOutputTokens);
         try {
-          await reserve(list, callShare);
+          await reserve(list, share);
         } catch (error) {
           if (error instanceof AskdareError && error.code === 'budget_exceeded') return false;
           throw error;
         }
-        for (const [budget, held] of reserved) reserved.set(budget, held + callShare(budget));
+        for (const [budget, held] of reserved) reserved.set(budget, held + share(budget));
         return true;
       },
       async settle(usage, conversationId, historyTokens = usage.inputTokens) {
@@ -444,7 +478,9 @@ export function createLimits(options: LimitsOptions): Limits {
         );
         // Remember the conversation's size so the next turn's estimate includes its history. The
         // estimate charges it at full weight, so it holds enough when the cache has gone cold.
-        const history = known ? historyTokens : Math.max(perCall, valid ? historyTokens : 0);
+        const history = known
+          ? historyTokens
+          : Math.max(perCall(firstOutput), valid ? historyTokens : 0);
         await store.hit(inputKey, CONVERSATION_TTL, history - previous);
         if (!keys.conversationId) await store.hit(`ask:c:${conversationId}`, CONVERSATION_TTL, 1);
       },
@@ -627,6 +663,10 @@ export function createLimits(options: LimitsOptions): Limits {
       const { count } = await store.hit(`ask:hc:${conversationId}`, CONVERSATION_TTL, 0);
       return count < limit;
     },
+    async handoffTaken(conversationId) {
+      const { count } = await store.hit(`ask:hc:${conversationId}`, CONVERSATION_TTL, 0);
+      return count > 0;
+    },
     webSearches(bot, keys) {
       const limits = bot.webSearch?.limits;
       // Read per call: a turn may run past midnight.
@@ -733,6 +773,21 @@ export function createLimits(options: LimitsOptions): Limits {
     },
     claimLiveEvent: (key) => claimOnce(`ask:le:${key}`, LIVE_EVENT_WINDOW),
     claimLiveEnd: (key) => claimOnce(`ask:ln:${key}`, CONVERSATION_TTL),
+    async claimConsoleReply(key) {
+      assertEnabled();
+      return claimOnce(`ask:kc:${key}`, CONSOLE_REPLY_WINDOW);
+    },
+    async markConsoleReply(key) {
+      await store.hit(`ask:km:${key}`, CONSOLE_REPLY_WINDOW, 1);
+    },
+    async consoleReplyStored(key) {
+      const { count } = await store.hit(`ask:km:${key}`, CONSOLE_REPLY_WINDOW, 0);
+      return count > 0;
+    },
+    async takeConsoleReply(subject) {
+      assertEnabled();
+      await enforce(`ask:kr:${subject}`, MINUTE, CONSOLE_REPLIES_PER_MINUTE);
+    },
     async checkUpload(bot, keys) {
       assertEnabled();
       await enforce(

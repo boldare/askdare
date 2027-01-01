@@ -1,7 +1,9 @@
 import { createHmac } from 'node:crypto';
-import type { ChatHandoffReport } from '@boldare/askdare/next';
-import { describe, expect, it } from 'vitest';
+import type { ChatHandoffReport, LiveEarlierMessage } from '@boldare/askdare/next';
+import { describe, expect, it, vi } from 'vitest';
+import { slackAvailability } from './slack-availability';
 import { slackLiveChannel } from './slack-live-channel';
+import { CONSOLE_LABEL } from './text';
 
 // slackLiveChannel against the maintainer's free Slack workspace, before a release. Runs only when its
 // variables are set, in .env.smoke.local (docs/live-testing.md):
@@ -9,7 +11,9 @@ import { slackLiveChannel } from './slack-live-channel';
 // It checks what the docs leave open, with real Slack answers: that a request's metadata reads
 // back through conversations.history with this app's app_id, that the visitor's `<!channel>` stays
 // text, that Slack takes a quote of 4,000 characters and one full of mentions' first characters,
-// and that every post lands in the thread. Slack's own events need a public Request URL,
+// that every post lands in the thread, that a reply from the admin console arrives there quoted
+// under its label with no mention read in it, and that a long earlier conversation follows a
+// request there, each message once. Slack's own events need a public Request URL,
 // which the manual run in docs/live-testing.md covers; here they are signed with the real secret.
 const env = process.env;
 const token = env['SMOKE_SLACK_TOKEN'];
@@ -185,5 +189,139 @@ describe.skipIf(!token || !signingSecret || !channelId || !appId)(
       },
       TIMEOUT_MS,
     );
+
+    it(
+      'posts a reply from the admin console in the thread, quoted under its label',
+      async () => {
+        const target = await channel.open(report, { ref, signal: signal() });
+        const [, ts = ''] = target.split(':');
+        if (!channel.post) throw new Error('slackLiveChannel has no post()');
+        const text = `${run} from the console\n<!channel> <@U0000000> <#C0000000> <!`;
+        await channel.post(target, { text, name: 'Anna Kowalska', at: Date.now() }, signal());
+
+        const messages = await thread(token, channelId, ts);
+        const posts = messages.filter((message) => quoteText(message.blocks) === text);
+        expect(posts).toHaveLength(1);
+        expect(posts[0]?.text).toMatch(new RegExp(`^${CONSOLE_LABEL}, by Anna Kowalska: `));
+        expect(JSON.stringify(posts[0]?.blocks)).not.toMatch(
+          /"type":"(user|usergroup|channel|broadcast|link)"/,
+        );
+        await channel.close(target, 'person', signal());
+      },
+      TIMEOUT_MS,
+    );
+
+    it('posts a long earlier conversation in the thread, each message once beside the request', async () => {
+      // About 30,000 characters: several posts, a second apart.
+      const earlier: LiveEarlierMessage[] = Array.from({ length: 40 }, (_, index) => ({
+        role: index % 2 === 0 ? 'user' : 'assistant',
+        ...(index === 9 ? { author: 'person' as const } : {}),
+        text: `${run} message ${index + 1}: <!channel> & <@U0000000>\n${'words '.repeat(120)}`,
+      }));
+      const withTranscript: ChatHandoffReport = {
+        ...report,
+        transcript: earlier.slice(-10).map(({ role, text }) => ({ role, text })),
+      };
+      const target = await channel.open(withTranscript, { ref, signal: signal() });
+      const [, ts = ''] = target.split(':');
+      if (!channel.earlier) throw new Error('slackLiveChannel has no earlier()');
+      let asked = 0;
+      await channel.earlier(
+        target,
+        {
+          report: withTranscript,
+          messages: earlier,
+          omitted: { messages: 3, exact: true },
+          active: async () => {
+            asked += 1;
+            return true;
+          },
+        },
+        AbortSignal.timeout(150_000),
+      );
+
+      const messages = await thread(token, channelId, ts);
+      const posts = messages.filter((message) =>
+        message.text.startsWith('Earlier in this conversation ('),
+      );
+      expect(posts.length).toBeGreaterThan(1);
+      expect(posts).toHaveLength(asked);
+      expect(posts[0]?.text).toContain('3 earlier messages were left out.');
+      const both = [messages[0]?.text ?? '', ...posts.map((post) => post.text)].join('\n');
+      for (let n = 1; n <= earlier.length; n += 1) {
+        expect(both.split(`${run} message ${n}:`), `message ${n}`).toHaveLength(2);
+      }
+      // Slack kept every post within its limit and read no mention in any of them.
+      for (const post of posts) {
+        expect(post.text.length).toBeLessThanOrEqual(4_000);
+        expect(post.text).toContain('&lt;!channel&gt;');
+        expect(post.text).not.toMatch(/<!channel>|<@U0000000>/);
+      }
+    }, 90_000);
   },
 );
+
+// slackAvailability with real Slack answers: needs only the token (with users:read, and dnd:read
+// for the last case) and your member ID. Whether you count as active depends on you, so it checks
+// that an answer comes in time, not which one.
+describe.skipIf(!token || !userId)('slackAvailability on Slack', () => {
+  if (!token || !userId) return;
+  const context = { bot: 'smoke', locale: 'en' };
+
+  /** Runs `work` with console.warn recorded, and how long it took. */
+  async function watched<T>(
+    work: () => Promise<T>,
+  ): Promise<{ value: T; ms: number; warnings: string[] }> {
+    const warnings: string[] = [];
+    const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map(String).join(' '));
+    });
+    const started = Date.now();
+    try {
+      const value = await work();
+      return { value, ms: Date.now() - started, warnings };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it(
+    'answers for a real person within two seconds, with no warning',
+    async () => {
+      const check = slackAvailability({ token, people: [userId] });
+      const { value, ms, warnings } = await watched(() => check(context));
+      expect(typeof value).toBe('boolean');
+      expect(ms).toBeLessThan(2000);
+      expect(warnings).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'warns with user_not_found for a made-up ID, and names no ID',
+    async () => {
+      const madeUp = 'U0NOSUCHPERSON9';
+      const check = slackAvailability({ token, people: [madeUp] });
+      const { value, warnings } = await watched(() => check(context));
+      expect(value).toBe(false);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('user_not_found');
+      expect(warnings[0]).not.toContain(madeUp);
+      expect(warnings[0]).not.toContain(token);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "answers within two seconds with doNotDisturb: 'unavailable'",
+    async () => {
+      const check = slackAvailability({ token, people: [userId], doNotDisturb: 'unavailable' });
+      const { value, ms, warnings } = await watched(() => check(context));
+      expect(typeof value).toBe('boolean');
+      expect(ms).toBeLessThan(2000);
+      // A warning here most likely means the app lacks dnd:read.
+      expect(warnings).toEqual([]);
+    },
+    TIMEOUT_MS,
+  );
+});

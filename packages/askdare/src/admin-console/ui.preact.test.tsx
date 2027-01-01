@@ -29,6 +29,8 @@ describe('the console formats', () => {
     const en = await inBrowser('en');
     expect(await inBrowser('pl')).toEqual(en);
     expect(en[0]).toBe('1,234,567.5');
-    expect(en[1]).toMatch(/^Nov 2[56], 2026, \d{1,2}:30\s[AP]M$/);
+    // Some time zones are half an hour off.
+    const minutes = String(new Date(Date.UTC(2026, 10, 25, 12, 30)).getMinutes()).padStart(2, '0');
+    expect(en[1]).toMatch(new RegExp(`^Nov 2[56], 2026, \\d{1,2}:${minutes}\\s[AP]M$`));
   });
 });

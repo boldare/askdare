@@ -93,7 +93,8 @@ Whether Article 50(2) covers your chat's answers, who carries it, and whether th
 - For the chat on your site, you decide why and how visitors' data is processed, so you are usually the controller. OpenAI processes it on your behalf, as a processor (GDPR, Article 28).
 - OpenAI's [Data Processing Addendum](https://openai.com/policies/data-processing-addendum/) covers API customers. For customers in the EEA or Switzerland the contracting party is OpenAI Ireland Ltd. Transfers out of the EEA rely on the EU standard contractual clauses or an adequacy decision (Articles 45 and 46). Make sure it applies to the OpenAI organization whose key the app uses.
 - Upstash, if you use `@boldare/askdare-upstash`, and your hosting provider process data too. See [Subprocessors](privacy.md#subprocessors).
-- With [OpenRouter](providers.md#where-messages-go) as the model provider, it takes OpenAI's place as a processor and passes messages on to the company that runs the model. You need its agreement, and its routing settings are part of your assessment.
+- With [OpenRouter](providers.md#where-messages-go) as the model provider, it takes OpenAI's place as a processor and passes messages on to the company that runs the model. You need its agreement, and its routing settings are part of your assessment. OpenAI stays a processor for what `services` and `openaiEmbedder()` send it: dictations, moderated texts, searches of your documents and the documents themselves.
+- With [Claude from Anthropic](providers.md#claude-from-anthropic), Anthropic takes OpenAI's place as the processor for those bots. Its [Data Processing Addendum](https://www.anthropic.com/legal/data-processing-addendum) is public and part of its commercial terms, and its [sub-processors](https://trust.anthropic.com/subprocessors) are listed. OpenAI stays a processor for what `services` and `openaiEmbedder()` send it. See [With Anthropic](privacy.md#with-anthropic).
 
 ### Retention and deletion
 
@@ -104,6 +105,7 @@ Storage limitation (Article 5(1)(e)) means keeping data no longer than you need 
 | Conversations (messages, answers, page context, tool calls and results) | In your own store, until deleted. At OpenAI, no expiry | The visitor's "Start a new conversation" deletes the conversation. At OpenAI [its messages stay](privacy.md#what-deleting-does-at-openai), and nothing else deletes it; in [your own store](own-your-data.md#8-sweep-old-conversations), a scheduled sweep does |
 | Stored model responses | 30 days by default, according to OpenAI; none with your own store | OpenAI deletes them |
 | Abuse-monitoring logs at OpenAI | Up to 30 days, longer where the law requires it | OpenAI deletes them |
+| Prompts and answers at Anthropic, for bots on Claude | Per model, as Anthropic's page read on 2026-12-24: not kept by default, and 30 days on "Covered Models" (Fable, Mythos and Opus 5.6) unless the organisation qualifies for them with zero data retention. Content that safety systems flag: up to 2 years, ZDR included | Under Anthropic's terms, per model ([data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention)) |
 | Uploaded images and PDFs | 30 days | They expire, or are deleted with their conversation |
 | Rate-limit counters with IP addresses | Up to 2 days | They expire |
 | [Admin store](admin.md) records: usage, ratings with comments, transcripts if on | `admin.retentionDays`, 30 by default | Deleted with their conversation, and by your scheduled `sweep()` |
@@ -116,7 +118,7 @@ Storage limitation (Article 5(1)(e)) means keeping data no longer than you need 
 
 ### `safety_identifier`
 
-Every model request carries a `safety_identifier`, which OpenAI uses to trace abuse to one end user instead of your whole project. It is an HMAC of the random visitor ID, or of your user ID for a [signed-in visitor](identity.md), keyed with a secret derived from `CHAT_SECRET`. It holds no name, email or IP address. It is still a pseudonym, not anonymous data: with the secret, it can be linked back. See [Privacy](privacy.md#safety_identifier).
+Every model request carries a `safety_identifier`, which OpenAI uses to trace abuse to one end user instead of your whole project. It is an HMAC of the random visitor ID, or of your user ID for a [signed-in visitor](identity.md), keyed with a secret derived from `CHAT_SECRET`. It holds no name, email or IP address. It is still a pseudonym, not anonymous data: with the secret, it can be linked back. A bot on Claude sends Anthropic the same value as `metadata.user_id`. See [Privacy](privacy.md#safety_identifier).
 
 ### Your privacy notice
 
@@ -135,9 +137,11 @@ OpenAI offers [data residency](https://developers.openai.com/api/docs/guides/dat
 - Models released on or after 5 March 2026 cost 10% more on data residency endpoints.
 - It covers Customer Content at rest for the endpoints OpenAI lists, and processing where the region supports it. System data, such as account and usage data, may still be stored and processed elsewhere.
 
-**What that means for askdare.** By default, askdare stores conversations with OpenAI's Conversations API (`/v1/conversations`), and OpenAI's list of endpoints eligible for data residency doesn't include it. A residency project therefore doesn't keep askdare's conversations in your region. askdare sends its requests to OpenAI's global endpoint unless `OPENAI_BASE_URL` names a regional one; [Regional OpenAI endpoints](deployment.md#regional-openai-endpoints) shows how, and what the EU endpoint covers. It hasn't yet run against a live EU project.
+**What that means for askdare.** By default, askdare stores conversations with OpenAI's Conversations API (`/v1/conversations`), and OpenAI's list of endpoints eligible for data residency doesn't include it. A residency project therefore doesn't keep askdare's conversations in your region. askdare sends its requests to OpenAI's global endpoint unless `OPENAI_BASE_URL` names a regional one. [Regional OpenAI endpoints](deployment.md#regional-openai-endpoints) shows how, and what the EU endpoint covers. It hasn't yet run against a live EU project. [Keeping chat data in the EU](recipe-eu.md) puts the parts together, with what each model route covers and what was tested.
 
 If you need conversations stored in a given region, keep them in your own database, in that region, with `@boldare/askdare-postgres`, and the knowledge base with them. OpenAI then keeps no conversation and no response; it still receives the model requests, embeddings, dictations and moderation checks, and stores attached files until they expire. See [Own your data](own-your-data.md#what-stays-at-openai).
+
+Claude straight from Anthropic has no EU option: inference runs worldwide or in the US, and data at rest stays in the US. See [Anthropic directly](recipe-eu.md#anthropic-directly).
 
 ## 4. The conversation handle in the browser
 
@@ -210,3 +214,4 @@ askdare is tested on Vercel and Heroku. Other hosts that run a Next.js app on No
 - European Accessibility Act: [Directive (EU) 2019/882](https://eur-lex.europa.eu/eli/dir/2019/882/oj/eng), Articles 2, 4(5) and 31.
 - [ETSI EN 301 549 V4.1.1 (2026-09)](https://www.etsi.org/deliver/etsi_en/301500_301599/301549/04.01.01_60/en_301549v040101p.pdf), Accessibility requirements for ICT products and services.
 - OpenAI: [Data Processing Addendum](https://openai.com/policies/data-processing-addendum/), [Data controls](https://developers.openai.com/api/docs/guides/your-data), [Data residency](https://developers.openai.com/api/docs/guides/data-residency), [Safety best practices](https://developers.openai.com/api/docs/guides/safety-best-practices#implement-safety-identifiers).
+- Anthropic, as ADR-0047 read them on 2026-12-24: [Data Processing Addendum](https://www.anthropic.com/legal/data-processing-addendum), [sub-processors](https://trust.anthropic.com/subprocessors), [data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention), [data residency](https://platform.claude.com/docs/en/manage-claude/data-residency).

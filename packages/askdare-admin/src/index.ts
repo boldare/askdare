@@ -51,6 +51,7 @@ function checkPrices(prices: AdminPrices): AdminPrices {
       price.input,
       price.output,
       ...(price.cachedInput === undefined ? [] : [price.cachedInput]),
+      ...(price.cacheWrite === undefined ? [] : [price.cacheWrite]),
     ];
     if (!values.every(isPrice)) {
       throw new TypeError(`adminDashboard: the price of "${model}" must be numbers of 0 or more.`);

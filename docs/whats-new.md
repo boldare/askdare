@@ -2,6 +2,20 @@
 
 The larger changes of each release, newest first. Every change, fixes included, is in the [changelog](../packages/askdare/CHANGELOG.md). Update the add-ons together with `@boldare/askdare`.
 
+## 0.10: open models, and live chat without Slack
+
+**Upgrading with Postgres:** run `npx askdare-postgres migrate` before you deploy, also when you use none of this. Without it, conversations can't be deleted and the admin store records no turns.
+
+- **Claude, straight from Anthropic**: `provider: anthropic()` from the new [`@boldare/askdare-anthropic`](../packages/askdare-anthropic), with your own tools, attachments, your own knowledge index and graded tests. It needs a conversation store of your own. See [Claude from Anthropic](providers.md#claude-from-anthropic).
+- **A provider and a key per bot**: `provider` in `createChatHandler` can be a function, `services` keeps voice and moderation on OpenAI for a bot that runs elsewhere, and `fallback` names a model that answers when the bot's own is down. See [Model providers](providers.md#a-provider-and-a-key-per-bot).
+- **Live chat from the admin console**: your team answers visitors in the console's Live view, without Slack or beside it, with a notice of each new chat. Turn it on with `admin.console.live`, and choose with `handoff.live.answerIn` where each bot's chats are answered. With `admin.console.live.settings`, the team pauses live chat and changes its waiting times and words in the console, without a deploy. See [Admin](admin.md).
+- **Your team can step in without being asked**: with `handoff.live.join`, a colleague who reads a conversation in the console joins it with Join chat and writes to the visitor, who reads beforehand that people from your team can. Off by default. See [Handoff to a person](handoff.md).
+- **You decide what happens while nobody is available**: your own words, another form, a link, or no offer of a person at all, also after a live chat that nobody joined. See [While nobody is available](handoff.md#while-nobody-is-available).
+- **More from Slack**: `slackAvailability()` offers a live chat only while people you choose are active in Slack, and `handoff.live.wholeConversation` posts the conversation from its first message in the thread. See [The whole conversation](handoff.md#the-whole-conversation).
+- **Times on messages**: a separator for each day and one time under each group of messages, in the console and in the visitor's chat. The visitor's chat shows them on a live chat's messages by default. `widget.times` sets where and how, or turns them off. See [Message times](styling.md#message-times).
+- **Moving conversations out of OpenAI**: `askdare migrate conversations` copies them into your own store, and `importOnReturn()` copies each one when its visitor comes back. See [`migrate conversations`](cli.md#migrate-conversations).
+- **A guide to keeping chat data in the EU**: what each part and model route covers, and what still leaves the region. See [Keeping chat data in the EU](recipe-eu.md).
+
 ## 0.9: more ways in
 
 - **Live chat with a person, from Slack**: after a handoff, your team answers the visitor in the same chat window from a Slack thread while the bot stays silent, and a ✅ ends the chat. Turn it on with `handoff.live` in `defineBot` and `slackLiveChannel()` from the new [`@boldare/askdare-slack`](../packages/askdare-slack), or write a live channel for another tool. See [Live chat](handoff.md#live-chat).

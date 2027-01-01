@@ -8,8 +8,8 @@ import { AskdareError, TurnAbortedError } from '../errors';
 import type { ModelGateway, TurnRequest } from '../gateway';
 import type { ProtocolEvent } from '../protocol/events';
 import { defineTool } from '../tools/define-tool';
+import { SELF_DISCLOSURE_RULE } from '../turn/instructions';
 import { createOpenAIGateway } from './gateway';
-import { SELF_DISCLOSURE_RULE } from './guardrails';
 import { testConversations } from './testing/conversations';
 import {
   type CapturedRequest,

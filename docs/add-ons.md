@@ -4,6 +4,8 @@
 
 | You want to… | Package | Guide |
 | --- | --- | --- |
+| **Run bots on another model** | | |
+| Run bots on Claude, straight from Anthropic's API | [`@boldare/askdare-anthropic`](../packages/askdare-anthropic) | [Its README](../packages/askdare-anthropic/README.md) |
 | **Bring in your team** | | |
 | Answer visitors live from a Slack thread | [`@boldare/askdare-slack`](../packages/askdare-slack) | [Live chat: Slack](handoff.md#slack) |
 | Turn a request for a person into a HubSpot ticket | [`@boldare/askdare-hubspot`](../packages/askdare-hubspot) | [Handoff: HubSpot](handoff.md#hubspot) |

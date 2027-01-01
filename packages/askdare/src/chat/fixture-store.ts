@@ -1,4 +1,5 @@
 import type { ThemeVariants } from '../theme/presets';
+import type { ResolvedTimes } from '../times/options';
 import type { ChatConfig } from './config';
 import { translator } from './reducer';
 import type { ChatMessage, ChatState, Earlier, PendingFile, Rating } from './state';
@@ -21,7 +22,11 @@ export interface Fixture {
   /** Theme variants this state shows instead of the bot's, such as where options go. */
   readonly variants?: Partial<ThemeVariants>;
   /** Forms and the handoff button this state shows, whatever the bot has. */
-  readonly config?: Pick<ChatConfig, 'forms' | 'handoff'>;
+  readonly config?: Pick<ChatConfig, 'forms' | 'handoff' | 'handoffUnavailable'>;
+  /** Whether the server last said a person is offered (ADR-0056). */
+  readonly handoffOffered?: boolean;
+  /** Where and how message times show in this state, in place of the bot's (ADR-0058). */
+  readonly times?: ResolvedTimes;
 }
 
 const nothing = async (): Promise<void> => {};
@@ -32,7 +37,11 @@ export function createFixtureStore(botConfig: ChatConfig, fixture: Fixture): Cha
   const config: ChatConfig = {
     ...botConfig,
     ...fixture.config,
-    widget: { ...widget, variants: { ...widget.variants, ...fixture.variants } },
+    widget: {
+      ...widget,
+      variants: { ...widget.variants, ...fixture.variants },
+      ...(fixture.times ? { times: fixture.times } : {}),
+    },
   };
   let state: ChatState = {
     phase: 'ready',
@@ -50,6 +59,7 @@ export function createFixtureStore(botConfig: ChatConfig, fixture: Fixture): Cha
     ratings: fixture.ratings ?? {},
     commenting: fixture.commenting,
     humanCheck: false,
+    handoffOffered: fixture.handoffOffered,
   };
   const initial = state;
   const listeners = new Set<() => void>();

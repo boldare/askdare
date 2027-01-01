@@ -26,6 +26,14 @@ const STATES = [
   'live-waiting',
   'live',
   'live-ended',
+  'times',
+  'live-missed-form',
+  'live-missed-message',
+  'handoff-message',
+  'handoff-message-link',
+  'handoff-form-message',
+  'handoff-link',
+  'handoff-hidden',
 ];
 
 /** axe violations as readable lines, optionally only inside one element. */
@@ -49,6 +57,8 @@ test.beforeEach(async ({ page }) => {
 for (const preset of PRESETS) {
   for (const scheme of SCHEMES) {
     test(`${preset} ${scheme} has no axe violations`, async ({ page, isMobile }) => {
+      // Every gallery state in one test: axe takes over a second per state in Firefox.
+      test.setTimeout(60_000);
       // The phone keeps its own viewport.
       if (!isMobile) await page.setViewportSize({ width: 400, height: 640 });
       for (const state of STATES) {

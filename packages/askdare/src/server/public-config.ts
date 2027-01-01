@@ -32,8 +32,15 @@ export function publicConfig(bot: Bot, basePath: string, view: PublicView = {}):
     ...widget
   } = bot.widget;
   const resolved = view.theme ?? theme;
+  const unavailable = bot.handoff?.unavailable;
+  const join = bot.handoff?.live?.join;
   const locale = view.locale ?? (widget.locale === 'auto' ? 'en' : widget.locale);
-  const texts = textsFor(locale, widgetTexts(bot.widget, locale));
+  const own = textsFor(locale, widgetTexts(bot.widget, locale));
+  // Visitors learn before they write that the team can read the chat and join it (ADR-0054,
+  // decision 1). The server adds it, so it costs the bundles nothing.
+  const texts = join?.notice
+    ? { ...own, 'disclosure.text': `${own['disclosure.text']} ${own['handoff.joinNotice']}` }
+    : own;
   return {
     protocolVersion: PROTOCOL_VERSION,
     basePath,
@@ -66,8 +73,27 @@ export function publicConfig(bot: Bot, basePath: string, view: PublicView = {}):
       : {}),
     // Never a form's description, `model` or `toModel` (ADR-0031, decision 3).
     ...(bot.forms.length > 0 ? { forms: bot.forms.map((form) => publicForm(form, locale)) } : {}),
-    // Only whether the button shows; the rest of the handoff settings stay on the server.
+    // Only whether the button shows; the rest of the handoff settings stay on the server. With
+    // `unavailable`, whether the button waits for an answer that offers a person, so it never
+    // shows and then goes, and the chat sends its language with a press (ADR-0056). With
+    // `afterMissed`, also without the button, that the chat reads the offer after a missed chat.
+    // Never whether anyone is available, since this is cached and the same for every visitor.
     ...(bot.handoff?.button ? { handoff: true as const } : {}),
+    ...(unavailable && (bot.handoff?.button || unavailable.afterMissed)
+      ? {
+          handoffUnavailable: {
+            hidesButton: unavailable.hide !== false,
+            ...(unavailable.afterMissed ? { afterMissed: true as const } : {}),
+          },
+        }
+      : {}),
+    // Only how often the chat looks for a person who joined. The rest stays on the server.
+    ...(join
+      ? {
+          liveJoin:
+            typeof join.checkSeconds === 'number' ? { checkSeconds: join.checkSeconds } : {},
+        }
+      : {}),
     ...(bot.voice ? { voice: { maxSeconds: bot.voice.maxSeconds } } : {}),
     // The site key alone, whatever else a custom verifier carries.
     ...(bot.security.humanVerifier

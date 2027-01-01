@@ -39,9 +39,9 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 After signing into the console, the dashboard shows, for the last 7, 30 or 90 days and per bot:
 
-- cost per bot, day and model, from your `prices`; a model without a price shows its tokens and "no price". When the model provider reports what it charged (OpenRouter does, in US dollars), that comes first;
+- cost per bot, day and model, from your `prices`; a model without a price shows its tokens and "no price". Input read from the prompt cache costs as much as other input unless the price has `cachedInput`, and input written to it unless the price has `cacheWrite`. Without `cacheWrite`, a model that charges more for cache writes shows a cost below its bill. When the model provider reports what it charged (OpenRouter does, in US dollars), that comes first;
 - web search: the searches and their fee from `toolPrices`, in the costs and on a line of their own; without the price, the searches are counted and their fee shows "no price";
-- new conversations, turns, 👍 and 👎 per day;
+- new conversations, turns, 👍 and 👎 per day, with the failed turns and, when there are any, those that moved to a [fallback model](https://askdare.vercel.app/docs/providers#a-fallback-model) because the bot's own model failed for a while;
 - unanswered questions: a heuristic that counts answers without sources from bots with knowledge, and withheld or failed ones;
 - leads and handoffs per day, and the resolution rate: the share of new conversations without a handoff, per day;
 - the most expensive conversations, and the 👎 answers with the visitors' comments;

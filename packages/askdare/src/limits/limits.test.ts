@@ -1103,3 +1103,125 @@ describe('web search (ADR-0038)', () => {
     expect(await counter.left()).toBe(0);
   });
 });
+
+describe("the admin console's replies (ADR-0055)", () => {
+  it('claims a reply once for 10 minutes, and a release lets it be claimed again', async () => {
+    const { limits, advance } = setup();
+    const claim = await limits.claimConsoleReply('key-1');
+    expect(claim).toBeDefined();
+    expect(await limits.claimConsoleReply('key-1')).toBeUndefined();
+    await claim?.release();
+    expect(await limits.claimConsoleReply('key-1')).toBeDefined();
+    expect(await limits.claimConsoleReply('key-2')).toBeDefined();
+    advance(10 * 60_000 - 1);
+    expect(await limits.claimConsoleReply('key-1')).toBeUndefined();
+    advance(1);
+    expect(await limits.claimConsoleReply('key-1')).toBeDefined();
+  });
+
+  it('remembers a stored reply for 10 minutes', async () => {
+    const { limits, advance } = setup();
+    expect(await limits.consoleReplyStored('key-1')).toBe(false);
+    await limits.markConsoleReply('key-1');
+    expect(await limits.consoleReplyStored('key-1')).toBe(true);
+    expect(await limits.consoleReplyStored('key-2')).toBe(false);
+    advance(10 * 60_000 - 1);
+    expect(await limits.consoleReplyStored('key-1')).toBe(true);
+    advance(1);
+    expect(await limits.consoleReplyStored('key-1')).toBe(false);
+  });
+
+  it('takes 60 replies a minute per subject, and nothing while the kill switch is on', async () => {
+    const { limits, advance, disable } = setup();
+    for (let index = 0; index < 60; index += 1) await limits.takeConsoleReply('subject-1');
+    await expect(limits.takeConsoleReply('subject-1')).rejects.toMatchObject({
+      code: 'rate_limited',
+    });
+    await limits.takeConsoleReply('subject-2');
+    advance(60_000);
+    await limits.takeConsoleReply('subject-1');
+    disable();
+    await expect(limits.takeConsoleReply('subject-2')).rejects.toMatchObject({
+      code: 'bot_unavailable',
+    });
+    await expect(limits.claimConsoleReply('key-3')).rejects.toMatchObject({
+      code: 'bot_unavailable',
+    });
+  });
+});
+
+describe('what each model call can write (ADR-0047, decision 4)', () => {
+  /** Without a limit of its own, so a call writes the provider's default. */
+  const ownless = (dailyTokensPerIp: number) =>
+    createBot({
+      id: 'support',
+      model: 'm',
+      instructions: 'x',
+      limits: { dailyTokens: 100_000, dailyTokensPerIp },
+    });
+  const IP_KEY = 'ask:ti:support:ip:2026-10-29';
+
+  it('holds the input and the 4,096 tokens the first call can write', async () => {
+    const { limits, spent } = setup();
+    await limits.beginTurn(ownless(50_000), { ...turn('ip', 'v'), maxOutputTokens: 4_096 });
+    expect([await spent(), await spent(IP_KEY)]).toEqual([10 + 4_096, 10 + 4_096]);
+  });
+
+  it("holds another call at the output it is given, and at the first call's without one", async () => {
+    const { limits, spent } = setup();
+    const reservation = await limits.beginTurn(ownless(50_000), {
+      ...turn('ip', 'v'),
+      maxOutputTokens: 4_096,
+    });
+    expect(await reservation.extend(1_024)).toBe(true);
+    expect(await spent()).toBe(4_106 + 1_034);
+    expect(await reservation.extend()).toBe(true);
+    expect(await spent()).toBe(4_106 + 1_034 + 4_106);
+  });
+
+  it('refuses a call that can write more than the budget has left, and holds nothing for it', async () => {
+    const { limits, spent } = setup();
+    const reservation = await limits.beginTurn(ownless(6_000), {
+      ...turn('ip', 'v'),
+      maxOutputTokens: 4_096,
+    });
+    expect(await reservation.extend(4_096)).toBe(false);
+    expect([await spent(), await spent(IP_KEY)]).toEqual([4_106, 4_106]);
+    expect(await reservation.extend(1_024)).toBe(true);
+    expect([await spent(), await spent(IP_KEY)]).toEqual([5_140, 5_140]);
+  });
+
+  it("caps each call at three quarters of a budget, with the call's own output", async () => {
+    const { limits, spent } = setup();
+    // 400 tokens of history.
+    await limits.countLiveText('conv_1', 800);
+    const reservation = await limits.beginTurn(ownless(6_000), turn('ip', 'v', 'conv_1'));
+    // 400 + 10 + 1,024: below 4,500, three quarters of the address's 6,000.
+    expect([await spent(), await spent(IP_KEY)]).toEqual([1_434, 1_434]);
+    // 400 + 10 + 4,096 is more: the address holds 4,500 of it, and the bot all of it.
+    expect(await reservation.extend(4_096)).toBe(true);
+    expect([await spent(), await spent(IP_KEY)]).toEqual([1_434 + 4_506, 1_434 + 4_500]);
+  });
+
+  it('honours maxOutputTokens on an eval turn', async () => {
+    const { limits, spent } = setup();
+    await limits.beginEvalTurn(ownless(50_000), { inputChars: 20, maxOutputTokens: 4_096 });
+    expect(await spent()).toBe(4_106);
+  });
+
+  it('keeps everything held on partial usage, the 4,096 and the extended call included', async () => {
+    const { limits, spent, advance } = setup();
+    const roomy = ownless(50_000);
+    const reservation = await limits.beginTurn(roomy, {
+      ...turn('ip', 'v'),
+      maxOutputTokens: 4_096,
+    });
+    expect(await reservation.extend(1_024)).toBe(true);
+    await reservation.settle({ ...usage(300, 20), partial: true }, 'conv_1');
+    expect([await spent(), await spent(IP_KEY)]).toEqual([5_140, 5_140]);
+    // The next turn replays at least the first call's estimate as history.
+    advance(61_000);
+    await limits.beginTurn(roomy, turn('ip', 'v', 'conv_1'));
+    expect(await spent()).toBe(5_140 + 4_106 + 1_034);
+  });
+});

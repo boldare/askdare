@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (decision 5, the budget, superseded by [ADR-0028](0028-react-budget-34-kb.md))
 - **Date:** 2026-11-21
+- **Amended by:** [ADR-0053](0053-scope-and-abuse.md) (2026-12-25): when a human check must be repeated.
 - **Extends:** [ADR-0019](0019-compliance-and-guardrails.md), decisions 4 and 5. ADR-0019 stays as written.
 - **Supersedes in part:** [ADR-0006](0006-support-matrix-and-versioning.md), the size budget of `@boldare/askdare/react` in an app's bundle (32 KB). The rest of ADR-0006 stands.
 

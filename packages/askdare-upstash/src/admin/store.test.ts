@@ -1,8 +1,9 @@
+import type { AdminLiveChat } from '@boldare/askdare';
 import { adminStoreContract } from '@boldare/askdare/testing';
 import { Redis } from '@upstash/redis';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import type { RedisEval } from '../index';
-import { DAYS_SCRIPT } from './scripts';
+import { DAYS_SCRIPT, LIVE_SETTINGS_GET_SCRIPT, LIVE_SETTINGS_PUT_SCRIPT } from './scripts';
 import { upstashAdminStore } from './store';
 
 /** A client that fails the test if the store reaches Redis. */
@@ -35,6 +36,14 @@ const transcript = (conversationId: string, at: number) =>
     citations: [],
     reason: 'completed',
   }) as const;
+const chat: AdminLiveChat = {
+  bot: 'support',
+  conversationId: 'conv_1',
+  target: 'thread-1',
+  state: 'waiting',
+  openedAt: Date.UTC(2026, 11, 25, 12),
+  activityAt: Date.UTC(2026, 11, 25, 12),
+};
 const failure = async (work: Promise<unknown>): Promise<unknown> => {
   try {
     await work;
@@ -47,6 +56,8 @@ const failure = async (work: Promise<unknown>): Promise<unknown> => {
 describe('upstashAdminStore', () => {
   it('refuses queries outside their bounds before reaching Redis', async () => {
     const store = upstashAdminStore({ redis: unreachable });
+    const live = store.liveChats;
+    if (!live) throw new Error('The store has no liveChats.');
     const range = { from: '2026-01-01', to: '2026-01-02' };
     for (const work of [
       store.days({ from: '2026-01-01', to: '2027-02-05' }),
@@ -60,8 +71,62 @@ describe('upstashAdminStore', () => {
       store.ratings({ ...range, limit: 10, cursor: 'u1.bm90LWpzb24' }),
       store.sweep({ recordsBefore: 0, daysBefore: '2026-13-01', limit: 10 }),
       store.sweep({ recordsBefore: 0, daysBefore: '2026-01-01', limit: 0 }),
+      live.put({ ...chat, state: 'ended' as AdminLiveChat['state'] }),
+      live.put({ ...chat, openedAt: 1.5 }),
+      live.put({ ...chat, activityAt: -1 }),
+      live.put({ ...chat, bot: '' }),
+      live.put({ ...chat, conversationId: '' }),
+      live.put({ ...chat, target: '' }),
+      live.list({ limit: 0 }),
+      live.list({ limit: 101 }),
+      live.list({ limit: 1.5 }),
+      live.attend('who', undefined, Number.NaN),
     ]) {
       expect(await failure(work)).toBeInstanceOf(RangeError);
+    }
+  });
+
+  it('has the list of live chats', () => {
+    expect(upstashAdminStore({ redis: unreachable }).liveChats).toBeDefined();
+  });
+
+  it('refuses bad live chat settings before reaching Redis', async () => {
+    const settings = upstashAdminStore({ redis: unreachable }).liveSettings;
+    if (!settings) throw new Error('The store has no liveSettings.');
+    const fields = { enabled: { value: false, at: 1 } };
+    for (const work of [
+      settings.get(Array.from({ length: 101 }, (_, n) => `bot-${n}`)),
+      settings.put('', fields, 0),
+      settings.put('support', fields, -1),
+      settings.put('support', fields, 1.5),
+      settings.put('support', [] as unknown as typeof fields, 0),
+      settings.put('support', { enabled: { value: false, at: -1 } }, 0),
+      settings.put('support', { enabled: { value: false, at: 1.5 } }, 0),
+    ]) {
+      expect(await failure(work)).toBeInstanceOf(RangeError);
+    }
+    expect(await settings.get([])).toEqual([]);
+  });
+
+  it('keeps live chat settings in one hash, with no bot or value in a key name and no expiry', async () => {
+    const redis = calls();
+    const store = upstashAdminStore({ redis, prefix: 'app1:' });
+    const value = { message: { value: { pl: 'secret-words' }, by: 'secret-name', at: 1 } };
+    await store.liveSettings?.get(['secret-bot', 'other bot']);
+    await store.liveSettings?.put('secret-bot', value, 0);
+    const [get, put] = redis.args.map((args) => args.map(String));
+    // The prefix, the time and no time to live, then the fields: bots URI-encoded, the value as JSON.
+    expect(get).toEqual(['app1:admin:', get?.[1], '0', 'secret-bot', 'other%20bot']);
+    expect(put).toEqual(['app1:admin:', put?.[1], '0', 'secret-bot', '0', JSON.stringify(value)]);
+    for (const script of [LIVE_SETTINGS_GET_SCRIPT, LIVE_SETTINGS_PUT_SCRIPT]) {
+      expect(script).toContain("ARGV[1] .. 'live:settings'");
+      // Every command names the one hash, so no argument becomes a key.
+      const keys = [...script.matchAll(/redis\.call\('[A-Z]+', ([^,)]+)/g)].map(
+        (match) => match[1],
+      );
+      expect(keys.length).toBeGreaterThan(0);
+      expect(keys.every((key) => key === 'SETTINGS')).toBe(true);
+      expect(/EXPIRE|PERSIST|'PX'|'EX'|extend\(/i.test(script)).toBe(false);
     }
   });
 
@@ -78,8 +143,17 @@ describe('upstashAdminStore', () => {
     await store.recordTranscript(transcript('conv_1', Date.now()), { retentionDays: 90 });
     await store.recordTranscript(transcript('conv_1', Date.now()));
     await store.deleteConversation('conv_1');
+    const live = { ...chat, openedAt: Date.now(), activityAt: Date.now() };
+    await store.liveChats?.put(live, { retentionDays: 90 });
+    await store.liveChats?.put(live);
     // ARGV[3]: the write's time to live; 0 for a script that keeps the stored one.
-    expect(redis.args.map((args) => args[2])).toEqual([90 * DAY_MS, 400 * DAY_MS, 0]);
+    expect(redis.args.map((args) => args[2])).toEqual([
+      90 * DAY_MS,
+      400 * DAY_MS,
+      0,
+      90 * DAY_MS,
+      400 * DAY_MS,
+    ]);
   });
 
   it('stops before writing when the signal is aborted', async () => {
@@ -101,6 +175,20 @@ describe('upstashAdminStore', () => {
     expect(args?.[0]).toBe('app1:admin:');
     expect(args?.[3]).toMatch(/^[0-9a-f]{40}$/);
     expect(JSON.stringify(args)).not.toContain('conv_secret');
+  });
+
+  it('passes a live chat’s conversation ID hashed, and in clear only in the stored value', async () => {
+    const redis = calls();
+    const store = upstashAdminStore({ redis });
+    await store.liveChats?.remove('conv_secret', 'thread-1');
+    await store.deleteConversation('conv_secret');
+    await store.liveChats?.put({ ...chat, conversationId: 'conv_secret' });
+    const [remove, deleted, put] = redis.args.map((args) => args.map(String));
+    for (const args of [remove, deleted]) {
+      expect(args?.[3]).toMatch(/^[0-9a-f]{40}$/);
+      expect(args?.some((arg) => arg.includes('conv_secret'))).toBe(false);
+    }
+    expect(put?.filter((arg) => arg.includes('conv_secret'))).toEqual(['conv_secret']);
   });
 
   it('sums what the provider charged in whole counters, and which turns the sum misses', async () => {
@@ -209,6 +297,87 @@ describe('upstashAdminStore', () => {
     expect(none).not.toContain(field);
   });
 
+  it("adds each model's part to its own row in the same call, and the turn only to its model's", async () => {
+    const redis = calls();
+    const store = upstashAdminStore({ redis });
+    const used = (n: number) => ({
+      inputTokens: 10 * n,
+      cachedInputTokens: n,
+      cacheWriteTokens: n,
+      outputTokens: 2 * n,
+      reasoningTokens: n,
+    });
+    const turn = {
+      bot: 'support',
+      conversationId: 'conv_1',
+      visitor: 'visitor',
+      at: Date.UTC(2026, 11, 26, 12),
+      source: 'chat',
+      version: 'default',
+      model: 'model-b',
+      durationMs: 1,
+      outcome: 'completed',
+      usage: used(3),
+      steps: 1,
+      tools: [],
+      citations: 1,
+      newConversation: false,
+      unanswered: false,
+    } as const;
+    await store.recordTurn({
+      ...turn,
+      usageByModel: [
+        { model: 'model-a', usage: used(1) },
+        { model: 'model-b', usage: used(2) },
+      ],
+    });
+    // A split of one part is not one to use: all of the turn goes under its model.
+    await store.recordTurn({ ...turn, usageByModel: [{ model: 'model-a', usage: used(3) }] });
+    // Neither is one whose parts don't sum to the turn's usage.
+    await store.recordTurn({
+      ...turn,
+      usageByModel: [
+        { model: 'model-a', usage: { ...used(1), cachedInputTokens: 2 } },
+        { model: 'model-b', usage: used(2) },
+      ],
+    });
+    const row = (model: string) => `["t","chat","support","${model}","default"]\u001f`;
+    /** The field/increment pairs, after the prefix, the time, the time to live and 11 arguments. */
+    const increments = (args: readonly unknown[] | undefined) => {
+      const pairs: Record<string, number> = {};
+      for (let i = 14; i < (args?.length ?? 0); i += 2) {
+        pairs[String(args?.[i])] = Number(args?.[i + 1]);
+      }
+      return pairs;
+    };
+    const [split, whole, off] = redis.args;
+    expect(redis.args).toHaveLength(3);
+    expect(increments(split)).toEqual({
+      [`${row('model-b')}turns`]: 1,
+      [`${row('model-b')}i`]: 20,
+      [`${row('model-b')}ci`]: 2,
+      [`${row('model-b')}cw`]: 2,
+      [`${row('model-b')}o`]: 4,
+      [`${row('model-b')}r`]: 2,
+      [`${row('model-a')}i`]: 10,
+      [`${row('model-a')}ci`]: 1,
+      [`${row('model-a')}cw`]: 1,
+      [`${row('model-a')}o`]: 2,
+      [`${row('model-a')}r`]: 1,
+    });
+    // The turn itself keeps its whole usage.
+    expect(String(split?.[11]).split(' ').slice(0, 5)).toEqual(['30', '3', '3', '6', '3']);
+    expect(increments(whole)).toEqual({
+      [`${row('model-b')}turns`]: 1,
+      [`${row('model-b')}i`]: 30,
+      [`${row('model-b')}ci`]: 3,
+      [`${row('model-b')}cw`]: 3,
+      [`${row('model-b')}o`]: 6,
+      [`${row('model-b')}r`]: 3,
+    });
+    expect(increments(off)).toEqual(increments(whole));
+  });
+
   it('reads web searches from the daily rows, and a row without them as 0', async () => {
     const day = Math.floor(Date.UTC(2026, 11, 4) / DAY_MS);
     const row = (model: string) => `~["t","chat","support","${model}","default"]\u001f`;
@@ -236,6 +405,67 @@ describe('upstashAdminStore', () => {
     ]);
   });
 
+  it('counts a turn that moved to a fallback model in its daily row, and nothing for one that didn’t', async () => {
+    const redis = calls();
+    const store = upstashAdminStore({ redis });
+    const turn = {
+      bot: 'support',
+      conversationId: 'conv_1',
+      visitor: 'visitor',
+      at: Date.UTC(2026, 11, 28, 12),
+      source: 'chat',
+      version: 'default',
+      model: 'model-b',
+      durationMs: 1,
+      outcome: 'completed',
+      usage: {
+        inputTokens: 10,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 1,
+        reasoningTokens: 0,
+      },
+      steps: 1,
+      tools: [],
+      citations: 0,
+      newConversation: false,
+      unanswered: false,
+    } as const;
+    await store.recordTurn({ ...turn, fallback: true });
+    await store.recordTurn({ ...turn, at: turn.at + 1 });
+    const field = `["t","chat","support","model-b","default"]\u001ffb`;
+    const [moved, stayed] = redis.args.map((args) => args.map(String));
+    expect(moved?.[moved.indexOf(field) + 1]).toBe('1');
+    expect(stayed).not.toContain(field);
+  });
+
+  it('reads fallback turns from the daily rows, and a row without them as 0', async () => {
+    const day = Math.floor(Date.UTC(2026, 11, 28) / DAY_MS);
+    const row = (model: string) => `~["t","chat","support","${model}","default"]\u001f`;
+    const redis: RedisEval = {
+      async eval<_TArgs extends unknown[], TData>() {
+        return [
+          [
+            day,
+            `${row('model-b')}turns`,
+            3,
+            `${row('model-b')}fb`,
+            2,
+            // Written before 0.10: no fallback field.
+            `${row('model-c')}turns`,
+            1,
+          ],
+        ] as TData;
+      },
+    };
+    const store = upstashAdminStore({ redis });
+    const { turns } = await store.days({ from: '2026-12-28', to: '2026-12-28' });
+    expect(turns.map((r) => [r.model, r.turns, r.fallbackTurns])).toEqual([
+      ['model-b', 3, 2],
+      ['model-c', 1, 0],
+    ]);
+  });
+
   it('reports a database it cannot reach as a failed check', async () => {
     const store = upstashAdminStore({ redis: unreachable });
     const checks = await store.diagnose?.();
@@ -256,6 +486,11 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
     expect,
     epoch,
     timeoutMs: 60_000,
+  });
+
+  // Nothing deletes live chat settings, so the contract's stay in their hash until here.
+  afterAll(async () => {
+    await Redis.fromEnv().del(`${prefix}admin:live:settings`);
   });
 
   describe('upstashAdminStore on Upstash', () => {
@@ -302,7 +537,22 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
         citations: [],
         reason: 'completed',
       });
+      const target = `thread-${run}`;
+      await store.liveChats?.put({
+        bot: 'keys',
+        conversationId,
+        target,
+        state: 'live',
+        openedAt: base.at,
+        activityAt: base.at,
+        by: `name-${run}`,
+      });
       try {
+        const fields = await redis.hkeys(`${prefix}admin:live`);
+        expect(fields.length > 0).toBe(true);
+        expect(fields.filter((field) => field.includes(run))).toEqual([]);
+        // A removed chat leaves a mark, a key of its own.
+        await store.liveChats?.remove(conversationId, target);
         const keys: string[] = [];
         let cursor = '0';
         do {
@@ -311,6 +561,7 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
           keys.push(...page);
         } while (cursor !== '0');
         expect(keys.length > 0).toBe(true);
+        expect(keys.some((key) => key.startsWith(`${prefix}admin:live:m:`))).toBe(true);
         expect(keys.filter((key) => key.includes(run))).toEqual([]);
         // Expiring: no conversation key outlives its retention.
         const ttl = await redis.pttl(`${prefix}admin:rec`);
@@ -433,7 +684,9 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
         await store.sweep({ recordsBefore: Date.now(), daysBefore: '2100-01-01', limit: 100 });
       }
       const [, left] = await redis.scan('0', { match: `${own}*`, count: 1000 });
-      expect(left).toEqual([]);
+      // The deleted conversation's mark, which keeps a late live chat write out for an hour.
+      expect(left).toEqual([`${p}live:m:${hash}`]);
+      await redis.del(`${p}live:m:${hash}`);
     });
 
     it('expires a conversation’s keys after the retention core passes, also after a sweep', async () => {
@@ -474,6 +727,25 @@ if (process.env['ASKDARE_TEST_UPSTASH'] === '1') {
         expect(await expiresInADay()).toBe(true);
       } finally {
         await store.deleteConversation(conversationId);
+      }
+    });
+
+    it('keeps the marks of a removed chat and a deleted conversation for an hour', async () => {
+      const store = upstashAdminStore({ prefix });
+      const conversationId = `mark-conversation-${crypto.randomUUID()}`;
+      const { createHash } = await import('node:crypto');
+      const sha1 = (value: string) => createHash('sha1').update(value).digest('hex');
+      const conversation = `${prefix}admin:live:m:${sha1(conversationId)}`;
+      const removed = `${conversation}:${sha1(JSON.stringify([conversationId, 'thread-1']))}`;
+      await store.liveChats?.remove(conversationId, 'thread-1');
+      await store.deleteConversation(conversationId);
+      try {
+        for (const key of [removed, conversation]) {
+          const ttl = await redis.pttl(key);
+          expect(ttl > 3_540_000 && ttl <= 3_600_000).toBe(true);
+        }
+      } finally {
+        await redis.del(removed, conversation);
       }
     });
   });

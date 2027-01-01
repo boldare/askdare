@@ -11,7 +11,7 @@ A change to what a release contains comes as a pull request to this file.
 askdare is the website chatbot a team owns in code: self-hosted in their Next.js app, safe for anonymous visitors, compliant with AI transparency and accessibility rules out of the box, with the features buyers expect from hosted support bots (handoff, leads, analytics) and no fee per resolved conversation.
 
 - **What we don't compete on:** chat UI primitives. AI SDK, AI Elements and assistant-ui own that space; askdare interoperates with them instead (0.9, [ADR-0043](docs/adr/0043-ai-sdk-and-ag-ui-adapters.md)).
-- **How releases are cut:** each minor tells one story. Breaking changes stay allowed in 0.x ([ADR-0006](docs/adr/0006-support-matrix-and-versioning.md)), and 1.0 comes when the API review is done, not on a date (see "1.0: stable").
+- **How releases are cut:** each minor tells one story. Breaking changes stay allowed in 0.x ([ADR-0006](docs/adr/0006-support-matrix-and-versioning.md)), and 1.0 comes after the API review in 0.11 and two minors without a break, not on a date (see "1.0: stable").
 - **The production path:** your own conversation store, with nothing kept at the model provider ([ADR-0024](docs/adr/0024-conversation-store.md)), is the setup we recommend for production before 1.0. The starter, which has no database, stays on OpenAI Conversations (the maintainer, 2026-12-11).
 - **Where it goes after 0.9:** planned with the maintainer on 2026-12-11 from an audit of this roadmap against the market. Open models (0.10), then trust (0.11), knowledge that keeps up (0.12), the quality loop (0.13), procedures (0.14), every surface (0.15) and people in the loop (0.16), then 1.0. The studio runs beside them as its own track.
 - **Optional features are settings:** anything that extends askdare and that one site wants and another doesn't comes as a setting the site turns on, off or changes, never as fixed behavior. It ships with a sensible default, and the docs say what the default is and why. A feature that changes what visitors see or what data leaves the site (consent, analytics, e-mail, stored values) states its default in its ADR (the maintainer, 2026-12-11).
@@ -69,13 +69,19 @@ Planned on 2026-12-11 with the maintainer, as a story. Its decision `x1` is done
   - `askdare migrate` moves conversations from OpenAI Conversations into your own store;
   - a recipe for keeping data in the EU (OpenAI's EU endpoint, Azure, a local model).
 
+- **Live chat answered from the admin console** ([ADR-0055](docs/adr/0055-live-chat-from-the-console.md), moved here from 0.16 on 2026-12-25): a Live view with waiting chats, replies, a notice to the team and a longer session, for teams without Slack or beside it. Tasks j1 to j7.
+- **Where each bot's live chats are answered, and settings in the console** ([ADR-0057](docs/adr/0057-live-chat-settings-in-the-console.md), accepted on 2026-12-30): Slack, the console or both, per bot. An owner can pause live chat and change its waiting times, names and message in the console, without a deploy. Tasks r1 to r3.
+- **Times on messages** ([ADR-0058](docs/adr/0058-message-times.md), accepted on 2026-12-30): a separator per day and one time per group of messages, in the console and in the visitor's chat. A site decides whether, where and in which form they show, and styles them. Tasks r4 and r5.
+- **What the chat does while nobody is available** ([ADR-0056](docs/adr/0056-when-nobody-is-available.md)): the site chooses its own message, another form, a link, or no offer of a person at all, also after a live chat that nobody joined. Without the setting, nothing changes. Tasks u1 to u3.
+- **Live chat only while chosen people are available in Slack** (moved here from 0.16 on 2026-12-25): `slackAvailability()` in `@boldare/askdare-slack` is a bot's `handoff.available`. It asks Slack's `users.getPresence` for 1 to 20 chosen people (the `users:read` scope), optionally their Do Not Disturb schedule with `dnd.info` (`dnd:read`), and keeps each answer for `cacheSeconds`. While none of them is active, the chat offers what it offers when nobody is available: the form as a message to leave, or `unavailable`. Core doesn't change. Task l1.
+- **The whole conversation for the person when a live chat starts** (moved here from 0.16 on 2026-12-26): with `handoff.live.wholeConversation`, the request keeps the newest messages and the earlier ones follow in its thread, oldest first, from the conversation's first message. `maxMessages` (default 200) and `maxCharacters` (default 100,000) count back from the request's newest message, and the oldest are left out. It needs `handoff.content: 'transcript'`, so the bot's content level still applies, and a live channel with the new optional `earlier()`, which `slackLiveChannel()` has. It sends more personal data to Slack. Task l2.
+
 ### The 0.10 order
 
 Tasks on one line run side by side, once everything before their arrow is merged into `release/0.10`. Their briefs are written from ADR-0047, whose decision 9 lists them.
 
 ```text
-Done:           g1 · p1
-Now:            g2 · the spike of ADR-0047 decision 9 (running)
+Done:           every task below (2026-12-31)
 g1 ───────────→ g2                      a provider and key per bot (handler.ts)
 g1 + spike ───→ g3 → g4                 native items, then the public port
 g2 ───────────→ g7                      voice and moderation from a named provider (handler.ts)
@@ -86,7 +92,7 @@ g6 + g7 ──────→ d1                      docs and the threat model
 
 - `g1` moved the turn loop from `openai/turn.ts` to `turn/item-turn.ts` on `release/0.10`, with no change in behavior. A fix to `openai/turn.ts` on `main` has to be carried over there by hand.
 - `p1` is an optional price for cache writes in the dashboard.
-- `askdare migrate` and the EU recipe need a short decision each, and the longer verified list needs keys. None of them waits for the tasks above.
+- `askdare migrate` ([ADR-0051](docs/adr/0051-migrate-conversations.md)) and the [EU recipe](docs/recipe-eu.md) are done. The longer verified list needs keys, so it isn't in 0.10.
 
 **Branch.** 0.10's code lands on `release/0.10`, created from `release/0.9` on 2026-12-24. `main`, which has 0.9 since 2026-12-25, is merged into it.
 
@@ -102,8 +108,16 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
   - personal data redacted in stored transcripts;
   - consent before the chat, as a setting per bot. Off by default. Turned on, it uses defaults that work as they are: built-in texts in the seven languages, consent required before the first message (`consent_required` from the server), a record kept with the conversation and shown in its review, and a new request when a new version of the text is published. The site can change each part: the text and its versions, when it is asked (before the first message or before the first form), whether a new version asks again, and whether the record is kept. It needs an ADR, since it amends ADR-0019 and ADR-0031;
   - chat events and consent to analytics, as a setting: by default events go out as they do today; a site can hold them until the page reports consent, and choose which events wait. A recipe for common cookie banners;
-  - "never trapped": a way to a person always in view, detection of loops and frustration, and a fallback when no one is available;
+  - "never trapped": a way to a person always in view, and detection of loops and frustration, with 0.10's answers for when no one is available (ADR-0056);
   - a statement against EN 301 549 v4.1.1.
+- **0.11, the API review before 1.0** (the maintainer, 2027-01-01): what 1.0 will freeze is trimmed here, so every change that asks apps to change their code lands in this release, with its steps in "What's new". The studio's port in core (`p1`, `p2`) goes in with it. See [1.0: stable](#10-stable).
+- **0.11, live chat, the next step** (chosen by the maintainer on 2026-12-30; a track beside trust, each part a setting of its own, with an ADR first where data or the protocol changes):
+  - ready-made answers, inserted with one click and edited before they are sent;
+  - what the person sees about the visitor: the page they write from and their language. The page's address is personal data, so what is kept and for how long is decided first;
+  - a rating of the live chat once it ends, apart from the ratings of the bot's answers;
+  - handing a chat to a colleague;
+  - "is typing", both ways. The chat polls today, so the ADR weighs what it costs in requests;
+  - notifications while the console is closed (web push: keys, a service worker and stored subscriptions).
 - **0.12, knowledge that keeps up:**
   - sources by URL, sitemap and crawl;
   - importing a help center (Zendesk, Intercom);
@@ -133,18 +147,32 @@ Settled on 2026-12-11. Each release tells one story, and its tasks are written w
 
   0.9's AI SDK and AG-UI adapters are its first part. The MCP server, WebMCP and the limits for agent traffic are proposed in [ADR-0048](docs/adr/0048-agents-as-visitors.md), which waits on spike s14; MCP Apps get their own ADR.
 - **0.16, people in the loop:**
-  - live chat from the console on the same stream (0.9 brings it from Slack);
   - Chatwoot as a bridge, then live chat with HubSpot and Zendesk;
   - leads that aren't lost: an opt-in outbox that retries an `onLead` that throws and keeps what still fails, encrypted and for a set period, for a replay from the console. It needs an ADR, since ADR-0031 says askdare stores no form values;
   - leads to HubSpot through its Forms API in `@boldare/askdare-hubspot`, beside 0.9's tickets. Whether the visitor's consent and HubSpot's tracking cookie are sent is a setting; by default the cookie goes only after consent;
   - a confirmation e-mail to the visitor after a lead, off by default, with its text and its limits per mailbox, conversation and day as settings, and e-mail adapters (Microsoft Graph, Resend, Postmark) that `emailHandoff` uses too (from Later);
   - business hours and an offline mode;
-  - three live chat settings, each off by default, suggested after the first Slack test on 2026-12-21:
-    - the whole conversation for the person when a live chat starts, from its first message. Today the request keeps within 4,000 characters and leaves the oldest messages out (ADR-0044); with this setting, the rest follows in the thread. It sends more personal data to Slack, so the bot's content level still applies;
+  - live chat settings, each off by default, suggested after the first Slack test on 2026-12-21:
     - a thread for every conversation, opened when it starts and kept in step with the chat, where a person takes the conversation over by writing in it: a handoff the visitor didn't ask for, after which the bot is silent and the chat shows that a person joined. It needs an ADR, since it sends every conversation to Slack, adds Slack calls per message and changes ADR-0044's rule that only a request counts;
-    - live chat offered only while chosen people are available in Slack (`users.getPresence`, with the `users:read` scope that names already need, cached briefly). When no one is, the chat offers what it offers without live chat (the form or e-mail), as the offline mode does;
   - notes and a status per conversation;
   - a record of who opened which transcript.
+
+### The 0.11 order so far
+
+Task files exist for consent (`c1` to `c6`, `e1`, [ADR-0050](docs/adr/0050-consent-settings.md), accepted) and for the guards (`g0` to `g7`, [ADR-0052](docs/adr/0052-commitments-guard.md) and [ADR-0053](docs/adr/0053-scope-and-abuse.md), both accepted). The rest of 0.11 gets its files when the release is next.
+
+| Step | Hot files on the server (`bot/define-bot.ts`, `server/handler.ts`, `protocol/*`, `i18n/*`) | Hot files in the chat (`chat/*`, `react/headless.ts`) | No hot file |
+|---|---|---|---|
+| 1 | `c1` | | `g0`, `g1` |
+| 2 | `g7`, then `g4` | `c2` | `c5`, `c6` |
+| 3 | `c3` (also `chat/store.ts`) | (`c3`) | `c4` |
+| 4 | `e1` (also `embed/loader.ts`), then `g2` | | |
+| 5 | `g5` | `g3` | |
+| 6 | `g6` | | |
+
+- **One task at a time per column,** and `c3` takes both. Consent goes first: if `c2` is done before `g4` has started, `c3` goes next and `g4` follows it.
+- **`g1` and `c1` both change `limits/limits.ts`,** in different functions. The second one rebases.
+- **"Never trapped"** reuses the button `g3` adds under a message, so it comes after `g3`.
 
 ## The studio: bots managed in a database (own track)
 
@@ -169,7 +197,7 @@ In this order:
 
   The spike then prototypes only what the audit ranks as risky, on a branch that is never merged. It measures the cache's latency, publishing during a live conversation, a database outage, and access through a function form of `allow`. `FINDINGS.md` gives evidence for each open question and a go or no-go for the port.
 - **x1**, clients in the studio: written on 2026-12-25 as [ADR-0046](docs/adr/0046-studio-clients.md) and accepted the same day. It extends ADR-0040 with the decisions above and says where s12 changed them: bot IDs are `acme--support`, conversations get no `tenant_id`, and core gains five small additions. Clients' own keys and embed origins move from 0.3 to 0.2.
-- **The bot source port in core,** in the first core minor after 0.9, before 1.0 freezes the API: [p1](tasks/studio-p1-bot-source.md), the source, then [p2](tasks/studio-p2-console-access.md), `allow` as a function. Both change hot files, so neither starts before 0.9 is on `main`. 0.10 adds the provider and key per bot.
+- **The bot source port in core,** in 0.11, before 1.0 freezes the API: [p1](tasks/studio-p1-bot-source.md), the source, then [p2](tasks/studio-p2-console-access.md), `allow` as a function. Both change hot files, so neither starts before 0.9 is on `main`. 0.10 adds the provider and key per bot.
 - **studio 0.1.0:** instructions, texts, greeting, model and settings, limits and an off switch per bot; drafts, publish and rollback as prompt versions (ADR-0039); users, invitations and roles (ADR-0034's four); the audit log; memory and Postgres stores. It has one default space, with a data model ready for clients.
 - **studio 0.2, for agencies:**
   - a space per client, with invitations and roles limited to that space;
@@ -185,7 +213,12 @@ In this order:
 
 ## 1.0: stable
 
-An API review like 0.5's, aiming well below the 4,025 lines the API snapshot had at 0.8.0. Then the freeze, a support policy, and codemods with a migration guide from 0.x. We cut 1.0 once the review is done and two minors have shipped without breaking the API. It doesn't wait for teams in production (the maintainer, 2026-12-11).
+After 0.13, in this order (the maintainer, 2027-01-01):
+1. **0.11** has the API review, like 0.5's, aiming well below the 4,025 lines the API snapshot had at 0.8.0. It is the last planned release that may break an app.
+2. **0.12 and 0.13** only add. They show that the trimmed API holds.
+3. **1.0** brings no large feature: the freeze, a support policy, and codemods with a migration guide from 0.x.
+
+If 0.12 or 0.13 has to break the API after all, 1.0 waits until two minors in a row have shipped without a break. What 0.14 to 0.16 and the studio add can come after 1.0, as minors. It doesn't wait for teams in production (the maintainer, 2026-12-11).
 
 ## After 1.0
 
@@ -231,6 +264,8 @@ Ordered when a release is planned:
 - adopting an anonymous conversation at sign-in (`reassign`, ADR-0024), and a Postgres turn log (ADR-0027), with rate limits and budgets in Postgres too, so a site that has Postgres and no Upstash can run several instances;
 - a deployment guide for a server of your own: Docker, `next start` behind a reverse proxy, one instance or several, and the stores each needs;
 - copying and exporting a conversation (business hours are 0.16's);
+- files in a live chat, both ways (the maintainer, 2026-12-30);
+- the console in other languages, Polish first: its texts behind translation keys, as the chat's are, with a language to pick and texts a site can change (the maintainer, 2026-12-30);
 - a `CustomEvent` for GTM ([ADR-0013](docs/adr/0013-browser-events.md));
 - from 0.8's plan, not built in 0.8: `npx @boldare/askdare init` turning the console on with a generated `ADMIN_SECRET` (a form whose submission runs a model turn is 0.14's); admin metrics per conversation: handoff facts per conversation so the resolution rate isn't a daily ratio, a better "unanswered questions" signal than the citation heuristic, more dashboard queries with their Upstash backfill ([ADR-0032](docs/adr/0032-admin-store.md)); the greeting's text following a language switch while it is shown ([ADR-0033](docs/adr/0033-greeting-and-loader-budget.md));
 - from the 0.7 decisions, each only when someone asks (ready-made e-mail adapters are 0.16's): handoff reasons a bot defines itself ([ADR-0030](docs/adr/0030-handoff.md)); form fields the model fills in, which first needs an ADR on prompt injection ([ADR-0031](docs/adr/0031-forms-and-leads.md)); a `POST <basePath>/sweep` route for cron services ([ADR-0032](docs/adr/0032-admin-store.md)); a greeting shown once per session even when the visitor ignores it, which would need storage before the visitor acts ([ADR-0033](docs/adr/0033-greeting-and-loader-budget.md));

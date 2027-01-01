@@ -111,7 +111,10 @@ export function inScope(access: AdminAccess, bot: string | undefined): boolean {
   return access.bots === undefined || (bot !== undefined && access.bots.includes(bot));
 }
 
-/** The least role of each console action (ADR-0034, decision 2), checked before any body is read. */
+/**
+ * The least role of each console action (ADR-0034, decision 2), checked before any body is read.
+ * The actions of live chat aren't here: `admin.console.live.role` is theirs (ADR-0055).
+ */
 export const ACTION_ROLES: Readonly<Record<string, AdminRole>> = {
   config: 'reviewer',
   doctor: 'developer',
@@ -124,6 +127,42 @@ export const ACTION_ROLES: Readonly<Record<string, AdminRole>> = {
   cases: 'developer',
   'run-case': 'developer',
 };
+
+/** The actions of live chat in the console (ADR-0055), whose least role is `admin.console.live.role`. */
+export const LIVE_ACTIONS: readonly string[] = [
+  'live',
+  'live-page',
+  'live-reply',
+  'live-end',
+  'live-done',
+  'live-attend',
+  'renew',
+  // Joining a conversation nobody asked about, from its review (ADR-0055, decision 8).
+  'live-join',
+];
+
+/**
+ * The actions of each bot's live chat settings (ADR-0057). The read needs `admin.console.live.role`,
+ * and a save the higher of it and `admin.console.live.settings.role`.
+ */
+export const LIVE_SETTINGS_ACTIONS: readonly string[] = ['live-settings', 'live-settings-save'];
+
+/**
+ * The least role of a console action: the table's, `liveRole` for a live action, and undefined for
+ * any other action, or for a live action without `admin.console.live`. A settings action needs
+ * `settingsRole` too, the role of `admin.console.live.settings`: undefined without it.
+ */
+export function actionRole(
+  action: string,
+  liveRole: AdminRole | undefined,
+  settingsRole?: AdminRole | undefined,
+): AdminRole | undefined {
+  if (Object.hasOwn(ACTION_ROLES, action)) return ACTION_ROLES[action];
+  if (LIVE_ACTIONS.includes(action)) return liveRole;
+  if (!LIVE_SETTINGS_ACTIONS.includes(action) || !liveRole || !settingsRole) return undefined;
+  if (action === 'live-settings') return liveRole;
+  return hasRole(liveRole, settingsRole) ? liveRole : settingsRole;
+}
 
 /** What a dashboard handler may read. */
 export type AdminStoreReads = AdminDashboardRequest['store'];

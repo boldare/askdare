@@ -254,7 +254,8 @@ input[aria-invalid="true"] {
   background: var(--card);
 }
 
-.ac-ghost:hover:not(:disabled) {
+.ac-ghost:hover:not(:disabled),
+.ac-ghost[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--accent) 50%, var(--line-strong));
   background: var(--accent-soft);
 }
@@ -1177,6 +1178,87 @@ input[aria-invalid="true"] {
   margin-top: 4px;
 }
 
+/*
+ * Message times (ADR-0058), muted as a live chat's lines are. A day's first message spans the
+ * thread, so its label centers across it, and its other parts keep the message's width.
+ */
+.ac-msg-day {
+  justify-self: stretch;
+  max-width: none;
+}
+
+.ac-msg-day > :not(.ac-day) {
+  max-width: min(46rem, 100%);
+}
+
+.ac-msg-user.ac-msg-day > :not(.ac-day) {
+  max-width: min(36rem, 90%);
+}
+
+.ac-day {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-self: stretch;
+  margin: 8px 0 4px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.ac-day::before,
+.ac-day::after {
+  flex: 1;
+  border-top: 1px solid var(--line);
+  content: "";
+}
+
+.ac-msg-time {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+/* One width, wider than "12:59 PM", as the lines' times have, so the layout doesn't follow the clock. */
+.ac-msg-time time {
+  position: relative;
+  display: inline-block;
+  min-inline-size: 5em;
+}
+
+.ac-msg-user .ac-msg-time time {
+  text-align: end;
+}
+
+/* The full date and time: always read by screen readers, shown on hover, focus or a tap,
+   until Escape hides it. No gap below it, so the pointer can move onto it. */
+.ac-msg-time time:is(:hover, :focus):not([data-dismissed]) .ac-msg-full {
+  bottom: 100%;
+  left: 0;
+  z-index: 1;
+  width: auto;
+  height: auto;
+  padding: 4px 8px;
+  clip-path: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--solid);
+  box-shadow: var(--shadow);
+}
+
+.ac-msg-user .ac-msg-time time:is(:hover, :focus):not([data-dismissed]) .ac-msg-full {
+  right: 0;
+  left: auto;
+}
+
+/* `messages: 'hover'`: in its place and read, seen only on hover or focus. */
+.ac-msg-time-hover {
+  opacity: 0;
+}
+
+.ac-msg:is(:hover, :focus-within) .ac-msg-time-hover {
+  opacity: 1;
+}
+
 /* Answers as the chat renders them: Markdown turned into elements, never HTML. */
 .ac-md > :first-child {
   margin-top: 0;
@@ -1837,7 +1919,8 @@ input[aria-invalid="true"] {
 
 @media (forced-colors: active) {
   .ac-tabs button[aria-current="page"],
-  .ac-side button[aria-current] {
+  .ac-side button[aria-current],
+  .ac-ghost[aria-pressed="true"] {
     outline: 2px solid CanvasText;
   }
 }
@@ -1945,5 +2028,490 @@ input[aria-invalid="true"] {
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+}
+
+/* ---------- Live: the tab's count, taking chats, the list and the open chat ---------- */
+
+.ac-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--solid);
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ac-tabs button[aria-current="page"] .ac-badge {
+  background: var(--on-button);
+  color: #a3285a;
+}
+
+.ac-live-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.ac-live-hint {
+  max-width: 72ch;
+  margin: 8px 0 16px;
+}
+
+.ac-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ac-switch-track {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--inset);
+  transition: background-color 0.16s ease;
+}
+
+.ac-switch-track::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.16s ease;
+}
+
+.ac-switch[aria-checked="true"] .ac-switch-track {
+  border-color: transparent;
+  background: var(--button);
+}
+
+.ac-switch[aria-checked="true"] .ac-switch-track::before {
+  background: var(--on-button);
+  transform: translateX(18px);
+}
+
+/* A live region stays in the page while empty, out of the layout. */
+.ac-live-notices {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.ac-live-notices:empty {
+  position: absolute;
+}
+
+.ac-live-warn {
+  align-items: center;
+  justify-content: space-between;
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  background: var(--warn-soft);
+}
+
+.ac-live {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.ac-live-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ac-live-row {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ac-live-row:hover {
+  border-color: var(--line-strong);
+}
+
+.ac-live-row[aria-current] {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--accent-soft);
+}
+
+.ac-live-row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ac-live-row-meta {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.ac-live-state {
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.ac-live-waiting {
+  color: var(--warn);
+}
+
+.ac-live-live {
+  color: var(--ok);
+}
+
+.ac-live-missed {
+  color: var(--muted);
+}
+
+/*
+ * An open chat fits the window, so the reply field shows without scrolling the page: the console
+ * takes the window's height and only the messages scroll. Below the minimums the page scrolls,
+ * as it does for a short window or one zoomed in.
+ */
+.ac-app:has(.ac-live-open) {
+  height: 100dvh;
+  min-height: 480px;
+}
+
+.ac-main:has(.ac-live-open) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 20px;
+}
+
+.ac-app:has(.ac-live-open) .ac-foot,
+.ac-main:has(.ac-live-open) .ac-lead,
+.ac-live-view:has(.ac-live-open) .ac-live-hint {
+  display: none;
+}
+
+.ac-live-view:has(.ac-live-open) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ac-live-view:has(.ac-live-open) .ac-live-tools {
+  margin-bottom: 16px;
+}
+
+.ac-live-open {
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 0;
+}
+
+/* Its own scroll beside the chat, with room for the rows' focus rings. */
+.ac-live-open .ac-live-side {
+  min-height: 0;
+  margin: -4px;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.ac-live-chat {
+  --pad: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 360px;
+  padding: var(--pad);
+  overflow: hidden;
+}
+
+.ac-live-chat .ac-card-head,
+.ac-live-chat .ac-live-notices {
+  margin: 0;
+}
+
+/* End chat and Done keep their place without Back to the list. */
+.ac-live-chat .ac-card-head > :not(.ac-live-back) {
+  margin-left: auto;
+}
+
+.ac-live-head {
+  display: grid;
+  gap: 4px;
+}
+
+.ac-live-head h2 {
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.ac-live-scroll {
+  flex: 1;
+  min-height: 0;
+  margin: 0 calc(-1 * var(--pad));
+  padding: 4px var(--pad);
+  border-top: 1px solid var(--line);
+  overflow-anchor: none;
+}
+
+.ac-live-earlier {
+  display: flex;
+  margin: 12px auto 16px;
+}
+
+.ac-live-scroll > .ac-thread {
+  padding-top: 12px;
+}
+
+.ac-live-line {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/*
+ * One width for every time, wider than the widest ("12:59 PM"), so the size of a line doesn't
+ * follow the clock, also in a picture that hides the time's text.
+ */
+.ac-live-line time {
+  display: inline-block;
+  min-inline-size: 5em;
+}
+
+.ac-live-asked {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+
+.ac-live-reply {
+  flex-direction: column;
+  align-items: stretch;
+  margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad));
+  padding: 12px var(--pad) var(--pad);
+}
+
+.ac-live-field {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.ac-live-field textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 180px;
+  resize: none;
+  field-sizing: content;
+}
+
+.ac-live-field textarea[aria-invalid="true"] {
+  border-color: var(--fail);
+}
+
+.ac-live-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  border-radius: 12px;
+  background: var(--warn-soft);
+}
+
+.ac-live-confirm .ac-dialog-actions {
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .ac-live {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /*
+   * On a phone, an open chat takes the place of the list, the view's heading and Taking chats, and
+   * Back to the list returns to them. The heading stays for screen readers.
+   */
+  .ac-live-open .ac-live-side,
+  .ac-live-view:has(.ac-live-open) .ac-live-tools {
+    display: none;
+  }
+
+  .ac-main:has(.ac-live-open) {
+    padding-top: 16px;
+  }
+
+  .ac-main:has(.ac-live-open) .ac-page-head {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* With the list beside the chat, Back to the list only closes a chat that left the list. */
+@media (min-width: 901px) {
+  .ac-live-chat:not([data-state="ended"], [data-state="deleted"]) .ac-live-back {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .ac-live-chat {
+    --pad: 16px;
+  }
+}
+
+@media (forced-colors: active) {
+  .ac-switch[aria-checked="true"] .ac-switch-track::before {
+    background: CanvasText;
+  }
+}
+
+/* ---------- Live: Settings, each bot's live chat settings (ADR-0057) ---------- */
+
+.ac-ls,
+.ac-ls-bot,
+.ac-ls-form,
+.ac-ls-row,
+.ac-ls-message,
+.ac-ls-lines {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ac-ls h2 {
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+/* Fieldsets too, which would otherwise be as wide as their content. */
+.ac-ls-row,
+.ac-ls-message,
+.ac-ls-lines {
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ac-ls-row {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.ac-ls-name,
+.ac-ls legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+/* Floated, a legend is laid out as the first row instead of sitting on the fieldset's border. */
+.ac-ls legend {
+  float: left;
+}
+
+.ac-ls-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ac-ls-check input {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.ac-ls input[type="number"] {
+  max-width: 10em;
+}
+
+.ac-ls-lang {
+  display: grid;
+  grid-template-columns: minmax(0, 13em) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.ac-ls textarea {
+  resize: vertical;
+}
+
+.ac-ls textarea[aria-invalid="true"] {
+  border-color: var(--fail);
+}
+
+.ac-ls-error {
+  color: var(--fail);
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+
+.ac-ls-saved,
+.ac-ls-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.ac-ls ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+.ac-ls .ac-pill {
+  margin-left: 4px;
+}
+
+/* One width for every date, wider than the widest, as for the open chat's times. */
+.ac-ls time {
+  display: inline-block;
+  min-inline-size: 14em;
+}
+
+@media (max-width: 600px) {
+  .ac-ls-lang {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+
+  .ac-ls-lang > .ac-field {
+    width: 100%;
   }
 }

@@ -71,8 +71,18 @@ export interface ChatUsageReport {
    * (`eval`), so cost tracking can tell them apart. Always set by askdare since 0.8.
    */
   readonly source?: 'chat' | 'console' | 'eval' | undefined;
-  /** The model that answered, as OpenAI reports it; the configured model if none answered. */
+  /**
+   * The model that answered, as its provider reports it, also when another model took over after a
+   * refusal, and the fallback's after a move. When none answered, the bot's model, or the
+   * fallback's after a move.
+   */
   readonly model: string;
+  /**
+   * Set when the bot's own model failed for a while on the turn's first call, and the turn moved to
+   * the model `fallback` named (ADR-0047, decision 10). `provider` is `openai`, or the profile's or
+   * adapter's ID.
+   */
+  readonly fallbackFrom?: { readonly model: string; readonly provider: string } | undefined;
   /** A pseudonym (HMAC) of the conversation; undefined when none was created. */
   readonly conversation: string | undefined;
   /**
@@ -89,8 +99,19 @@ export interface ChatUsageReport {
   readonly finishReason?: MessageEndReason | undefined;
   /** The stable error code, when the turn failed. */
   readonly errorCode?: ErrorCode | undefined;
-  /** What OpenAI reported for the model calls that finished; less than billed if one broke off. */
+  /**
+   * What the provider reported for the model calls that finished, every attempt of a call included.
+   * Less than billed if one broke off.
+   */
   readonly usage: ChatTokenUsage;
+  /**
+   * Each model's part of `usage`, when more than one model ran in the turn, such as a model that
+   * declined and the one that took over (`refusalFallback` in `@boldare/askdare-anthropic`). The
+   * parts sum to `usage`. Absent when one model ran: then all of `usage` is `model`'s.
+   */
+  readonly usageByModel?:
+    | readonly { readonly model: string; readonly usage: ChatTokenUsage }[]
+    | undefined;
   /** Model calls in the turn: one, plus one after each round of tool calls. */
   readonly steps: number;
   readonly tools: readonly ChatToolCallReport[];
@@ -115,7 +136,7 @@ export interface ChatUsageReport {
 }
 
 /**
- * The provider's ID on the reports of a handler that runs on a provider profile, for
+ * The provider's ID on the reports of a bot that runs on a provider profile or an adapter, for
  * `@boldare/askdare-otel`'s `gen_ai.provider.name`. Absent on OpenAI. Not in the public type:
  * ADR-0042, decision 10 lists no name for it.
  */

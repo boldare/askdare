@@ -86,12 +86,13 @@ export async function readEveryPage(
 
 /**
  * The checks every store's history paging passes: the pages read together show exactly what the
- * whole conversation read at once shows, with options on the latest answer only.
+ * whole conversation read at once shows, with options on the latest answer only. An item store
+ * passes its own items as `page()` reads them, with their times.
  */
 export async function expectWholeTurnPages(
   read: HistoryReader,
   id: string,
-  stored: readonly StoredItem[],
+  stored: readonly (StoredItem & { readonly at?: number | undefined })[],
 ): Promise<void> {
   for (const checked of [false, true]) {
     const request = { replies: alwaysOffer, ui: cardPerCall, checked };

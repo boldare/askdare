@@ -85,9 +85,9 @@ export type StoredItem =
       readonly output: string;
     }
   /**
-   * State only the provider that wrote it can read back, such as encrypted reasoning. Stored as
-   * given, never shown, and dropped when the conversation is replayed to another provider or model
-   * family.
+   * State only the provider that wrote it reads back, such as encrypted reasoning or its own copy
+   * of an answer. Stored as given and never shown. Another provider drops it, and OpenAI also drops
+   * reasoning of another model family.
    */
   | {
       readonly id: string;
@@ -100,8 +100,26 @@ export type StoredItem =
        * one of the model's provider and family (ADR-0029). Absent for other state.
        */
       readonly kind?: 'compaction' | undefined;
+      /**
+       * The IDs of the items this one repeats in its provider's own form, appended with them. That
+       * provider reads `data` in their place, and every other one reads the items (ADR-0047).
+       */
+      readonly covers?: readonly string[] | undefined;
       readonly data: unknown;
     };
+
+/**
+ * A whole conversation copied from another store (ADR-0051), as `import` takes it: its ID, bot,
+ * owner and times as they were, and its items oldest first.
+ */
+export interface ImportedConversation extends ConversationOwner {
+  readonly id: string;
+  /** Epoch milliseconds. */
+  readonly createdAt: number;
+  /** Epoch milliseconds of the last activity, which retention counts from. */
+  readonly updatedAt: number;
+  readonly items: readonly StoredItem[];
+}
 
 /** A stored item with its position in the conversation. */
 export type PositionedItem = StoredItem & {
@@ -227,4 +245,12 @@ export interface ConversationStore {
   ): Promise<readonly { readonly id: string; readonly fileIds: readonly string[] }[]>;
   /** Small live checks for `askdare doctor`, such as a reachable database with the right schema. */
   diagnose?(signal?: AbortSignal): Promise<readonly ConversationStoreCheck[]>;
+  /**
+   * Stores a whole conversation under a given ID, all or nothing. Resolves to `false`, and
+   * changes nothing, when the ID is already there. Absent on stores that can't take one.
+   *
+   * Afterwards the version is the number of items, their `seq` runs from 1, and every `at` is 0.
+   * An item ID used twice throws and stores nothing.
+   */
+  import?(conversation: ImportedConversation, signal?: AbortSignal): Promise<boolean>;
 }

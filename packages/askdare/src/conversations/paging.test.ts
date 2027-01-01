@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { visitorItems } from './handoff-notes';
 import { HISTORY_ITEMS, itemHistory, pageOfTurns, type RawPage } from './history';
 import { memoryConversations } from './memory';
 import type { HistoryPosition } from './provider-history';
@@ -95,6 +96,48 @@ describe('pageOfTurns', () => {
   });
 });
 
+describe('pageOfTurns with what leads to a turn', () => {
+  /** An item right before a turn's start, such as the note before a message to a person. */
+  const leads = (item: number): boolean => item % 1000 === 999;
+
+  it('keeps it with its turn, on a store page’s edge too', async () => {
+    // Every second turn has a lead, at every offset from a store page's edge.
+    for (let offset = 0; offset < HISTORY_ITEMS; offset += 1) {
+      const all = [
+        ...Array.from({ length: 80 }, (_, turn) => [
+          ...(turn % 2 ? [turn * 1000 + 999] : []),
+          (turn + 1) * 1000,
+          (turn + 1) * 1000 + 1,
+          (turn + 1) * 1000 + 2,
+        ]).flat(),
+        ...Array.from({ length: offset }, (_, index) => 80_003 + index),
+      ];
+      const pages = await everyPage((from) =>
+        pageOfTurns(numbers(all).read, startsTurn, from, leads),
+      );
+      expect(pages.toReversed().flat()).toEqual(all);
+      for (const page of pages) {
+        expect(page.length).toBeGreaterThan(0);
+        expect(leads(page.at(-1) ?? 0)).toBe(false);
+      }
+    }
+  });
+
+  it('reads a single item more only where a store page starts at a turn’s start', async () => {
+    const edge = numbers([...turnsOf([4]), 1999, ...turnsOf([1, HISTORY_ITEMS]).slice(1)]);
+    const page = await pageOfTurns(edge.read, startsTurn, undefined, leads);
+    expect(page.items.slice(0, 2)).toEqual([1999, 2000]);
+    expect(page.next).toEqual({ before: '4', skip: 0 });
+    expect(edge.reads).toEqual([
+      { before: undefined, limit: HISTORY_ITEMS },
+      { before: '5', limit: 1 },
+    ]);
+    const without = numbers(turnsOf([4, HISTORY_ITEMS]));
+    await pageOfTurns(without.read, startsTurn, undefined);
+    expect(without.reads).toHaveLength(1);
+  });
+});
+
 describe('itemHistory: pages of whole turns (ADR-0024, decision 7)', () => {
   const stored = longConversation(41);
 
@@ -103,7 +146,11 @@ describe('itemHistory: pages of whole turns (ADR-0024, decision 7)', () => {
     const id = await store.create({ botId: 'support', owner: 'visitor:v' });
     await store.append(id, stored);
     expect(stored.length).toBeGreaterThan(3 * HISTORY_ITEMS);
-    await expectWholeTurnPages(itemHistory(store), id, stored);
+    // The store's own items, with the times every message of a page takes (ADR-0058).
+    const { items } = await store.page(id, { limit: stored.length });
+    expect(items.map(({ seq: _seq, at: _at, ...item }) => item)).toEqual(stored);
+    expect(items.every((item) => item.at > 0)).toBe(true);
+    await expectWholeTurnPages(itemHistory(store), id, items);
   });
 
   it('shows settled answers only, with their replacements, under output checks', async () => {
@@ -117,5 +164,17 @@ describe('itemHistory: pages of whole turns (ADR-0024, decision 7)', () => {
     expect(ids).not.toContain('itm_a8');
     expect(ids).toContain('itm_r8');
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('marks every message to a person when asked to, wherever a page starts', async () => {
+    const store = memoryConversations();
+    const id = await store.create({ botId: 'support', owner: 'visitor:v' });
+    const live = Array.from({ length: 130 }, (_, index) =>
+      visitorItems(`v${index}`, 1_000 + index),
+    );
+    await store.append(id, live.flat());
+    const sent = new Set(live.map(([, message]) => message?.id));
+    const pages = await readEveryPage(itemHistory(store), id, { toPerson: true });
+    expect(new Set(pages.flatMap((page) => [...(page.toPerson ?? [])]))).toEqual(sent);
   });
 });

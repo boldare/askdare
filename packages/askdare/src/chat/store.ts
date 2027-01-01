@@ -2,8 +2,9 @@ import type { TextKey } from '../i18n/texts';
 import type { ApprovalState } from '../protocol/approval';
 import type { ErrorCode, ProtocolEvent } from '../protocol/events';
 import type { FormFieldErrors } from '../protocol/forms';
-import type { HandoffState } from '../protocol/handoff';
-import { parseEvent, parseLive } from '../protocol/validate';
+import { type HandoffState, isLiveHandoff } from '../protocol/handoff';
+import type { LiveNotice } from '../protocol/history';
+import { parseEvent, parseHistory, parseLive } from '../protocol/validate';
 import { ChatClient, type OutgoingMessage, type Place, SessionRefused } from './chat-client';
 import type { ChatConfig } from './config';
 import { type ChatEvent, type ChatEventListener, eventListeners } from './events';
@@ -23,6 +24,7 @@ import {
 import {
   type ChatState,
   canSend,
+  handoffWaits,
   liveChat,
   type MessageForm,
   type PendingFile,
@@ -61,7 +63,10 @@ export interface ChatActions {
   /**
    * Asks for a person (ADR-0030), for the latest answer: its `handoff` is `requested` while the
    * request runs, then the final state, or `requested` with a form to fill in under it first.
-   * Does nothing before the first answer or while a handoff runs.
+   * While nobody is available, the answer may get the site's `handoffMessage` and `handoffLink`
+   * (ADR-0056). While the newest handoff form is open, it moves focus to that form's first field
+   * and sends nothing. Does nothing before the first answer, while a request or that form is on
+   * its way, or during a live chat. The server decides every press, whatever `handoffOffered` says.
    */
   handoff(): Promise<void>;
   /**
@@ -82,8 +87,11 @@ export interface ChatActions {
   focus(): void;
 }
 
-/** Where the chat wants keyboard focus: the message field, or the dictation's Done button. */
-export type FocusTarget = 'input' | 'dictation';
+/**
+ * Where the chat wants keyboard focus: the message field, the dictation's Done button, or the
+ * first field of the form with this handle.
+ */
+export type FocusTarget = 'input' | 'dictation' | `form:${string}`;
 
 export interface StartOptions {
   /** Settles when the page's identity is known; the first request waits for it. */
@@ -150,8 +158,13 @@ export interface ChatStoreOptions {
   readonly page?: PageOptions;
 }
 
+/** A message with a live chat's lines, as the history and the state both have them. */
+type ChatNoticed = { readonly notices?: readonly Pick<LiveNotice, 'state'>[] | undefined };
+
 /** How long a focus request waits for its element to appear, such as the field after a dictation. */
 const FOCUS_WAIT_MS = 2_000;
+/** How long after the last message the chat looks for a person who joined (ADR-0055, decision 8). */
+const WATCH_MS = 10 * 60_000;
 
 /**
  * Focuses its element and says whether it handled the request; false when the element is gone.
@@ -169,16 +182,13 @@ export function focusRequests(): {
   focus(target: FocusTarget, explicit?: boolean): void;
   onFocus(target: FocusTarget, listener: FocusListener): () => void;
 } {
-  const listeners: Record<FocusTarget, Set<FocusListener>> = {
-    input: new Set(),
-    dictation: new Set(),
-  };
+  const listeners = new Map<FocusTarget, Set<FocusListener>>();
   let pending:
     | { readonly target: FocusTarget; readonly explicit: boolean; readonly at: number }
     | undefined;
   const deliver = (target: FocusTarget, explicit: boolean): boolean => {
     let taken = false;
-    for (const listener of listeners[target]) taken = listener(explicit) || taken;
+    for (const listener of listeners.get(target) ?? []) taken = listener(explicit) || taken;
     return taken;
   };
   return {
@@ -186,11 +196,12 @@ export function focusRequests(): {
       pending = deliver(target, explicit) ? undefined : { target, explicit, at: Date.now() };
     },
     onFocus(target, listener) {
-      listeners[target].add(listener);
+      const mine = listeners.get(target) ?? new Set();
+      listeners.set(target, mine.add(listener));
       // Only while it is fresh: an element that appears much later must not grab focus.
       const fresh = pending?.target === target && Date.now() - pending.at < FOCUS_WAIT_MS;
       if (fresh && listener(pending?.explicit ?? false)) pending = undefined;
-      return () => listeners[target].delete(listener);
+      return () => mine.delete(listener);
     },
   };
 }
@@ -264,6 +275,7 @@ export function createChatStore(
     ratings: {},
     commenting: undefined,
     humanCheck: false,
+    handoffOffered: undefined,
   };
   let state = initial;
   const listeners = new Set<() => void>();
@@ -315,6 +327,13 @@ export function createChatStore(
   let reading = false;
   /** Reads in a row that brought nothing. */
   let quiet = 0;
+  /*
+   * Before any chat, for a bot whose conversations a person may join though nobody asked
+   * (`liveJoin`, ADR-0055 decision 8), `POST /live` is read every `checkSeconds` while the page is
+   * visible and no answer streams, for 10 minutes after the last message.
+   */
+  /** When the page last loaded the conversation, sent a message or received one. */
+  let seen = 0;
   /** The server's cursor: the newest item the last read saw. Opaque, never in the state. */
   let cursor: string | undefined;
   /** Aborted, and replaced, when the chat stops or shows another conversation. */
@@ -407,16 +426,24 @@ export function createChatStore(
       return { kind: 'failed', error: error ?? t('error.connection') };
     }
     const shown = (id: string): boolean => state.messages.some((message) => message.id === id);
+    // A person may have joined though nobody asked: the chat knows of no live chat yet.
+    const watching =
+      config.liveJoin !== undefined && !loaded && liveChat(state.messages) === undefined;
     const messages = applyLive(
       state.messages,
       loaded && !reply.messages.some((message) => shown(message.id))
         ? { ...reply, messages: [] }
         : reply,
+      { watching },
     );
     const fresh = messages.length - state.messages.length;
     quiet = fresh > 0 || text !== undefined ? 0 : quiet + 1;
+    if (fresh > 0) seen = Date.now();
     cursor = reply.after ?? cursor;
+    // Read where it is set, so two reads that both learn of it read the offer once.
+    const missed = liveChat(state.messages) === 'waiting' && reply.state === 'missed';
     set({ messages });
+    if (missed && config.handoffUnavailable?.afterMissed) void offerAfterMissed(signal);
     for (let index = 0; index < fresh; index += 1) {
       events.emit({
         type: 'message.received',
@@ -429,8 +456,56 @@ export function createChatStore(
     }
     return { kind: 'sent' };
   };
-  const poll = async (): Promise<void> => {
+  /**
+   * After a live chat nobody joined, for a bot with `handoffUnavailable.afterMissed` (ADR-0056,
+   * decision 4): the offer the server stored with the `missed` note, from the latest history page,
+   * since `POST /live` carries no words. It goes in right after the message with the newest missed
+   * line, once. A failed read, or a page without the offer yet, changes nothing: a reload shows it.
+   */
+  const offerAfterMissed = async (signal: AbortSignal): Promise<void> => {
+    // The page of the conversation shown, as `POST /live` read it: another tab may have stored
+    // its own since, and `loadHistory` would read that one and show it from then on.
+    const { body, error } = await client.post('/history', {}, signal);
+    const page = error ? undefined : parseHistory(body);
+    if (!page || signal.aborted) return;
+    const missedLine = (list: readonly ChatNoticed[]): number =>
+      list.findLastIndex((message) => message.notices?.some((notice) => notice.state === 'missed'));
+    const found = missedLine(page.messages);
+    const entry = found === -1 ? undefined : page.messages[found + 1];
+    const offered =
+      entry?.role === 'assistant' &&
+      entry.author === undefined &&
+      entry.text === '' &&
+      entry.handoff !== undefined &&
+      !isLiveHandoff(entry.handoff.state);
+    if (!entry || !offered) return;
+    const { messages } = state;
+    const at = missedLine(messages);
+    if (at === -1 || messages.some((message) => message.id === entry.id)) return;
+    set({
+      messages: [...messages.slice(0, at + 1), fromHistory(entry), ...messages.slice(at + 1)],
+    });
+  };
+  /** The last message the page knows: the newest time shown, or when it was last `seen`. */
+  const lastMessage = (): number =>
+    state.messages.reduce((latest, message) => Math.max(latest, message.at ?? 0), seen);
+  /** Whether the chat looks for a person who joined though nobody asked, the ten minutes aside. */
+  const looking = (): boolean =>
+    config.liveJoin?.checkSeconds !== undefined &&
+    run !== undefined &&
+    loaded &&
+    !state.busy &&
+    liveChat(state.messages) === undefined &&
+    client.hasConversation() &&
+    !document.hidden;
+  /** `shown`: the page showed again, which reads once before a chat, also after the ten minutes. */
+  const poll = async (shown = false): Promise<void> => {
     reader = undefined;
+    const late = Date.now() - lastMessage() >= WATCH_MS;
+    if (liveChat(state.messages) === undefined && late && !shown) {
+      sync();
+      return;
+    }
     reading = true;
     await talk();
     reading = false;
@@ -440,20 +515,28 @@ export function createChatStore(
     sync();
   };
   /**
-   * Starts or stops the reads as the chat changes, one at a time. `now` reads at once, for a page
-   * that shows again.
+   * Starts or stops the reads as the chat changes, one at a time. `now` reads at once, and
+   * `shown` says it is for a page that shows again.
    */
-  function sync(now = false): void {
-    const on = run !== undefined && liveChat(state.messages) !== undefined && !document.hidden;
+  function sync(now = false, shown = false): void {
+    const known = run !== undefined && liveChat(state.messages) !== undefined && !document.hidden;
+    const before = !known && looking() && (shown || Date.now() - lastMessage() < WATCH_MS);
+    const on = known || before;
     if (!on || now) {
       clearTimeout(reader);
       reader = undefined;
     }
-    if (!on) {
-      quiet = 0;
-      return;
-    }
-    if (!reading) reader ??= setTimeout(poll, now ? 0 : quiet < 20 ? 3_000 : 15_000);
+    // Reads before a chat never slow down the reads of a chat once it is known.
+    if (!known) quiet = 0;
+    if (!on) return;
+    const wait = now
+      ? 0
+      : known
+        ? quiet < 20
+          ? 3_000
+          : 15_000
+        : (config.liveJoin?.checkSeconds ?? 0) * 1_000;
+    if (!reading) reader ??= setTimeout(() => void poll(now && shown), wait);
   }
   /** Another conversation shows: its older pages, and its live chat's cursor, are not this one's. */
   const forgetEarlier = (): void => {
@@ -514,8 +597,13 @@ export function createChatStore(
       .then((page) => {
         if (controller.signal.aborted) return;
         loaded = true;
+        seen = Date.now();
         before = page.before;
-        set({ messages: page.messages.map(fromHistory), earlier: before ? 'more' : 'none' });
+        set({
+          messages: page.messages.map(fromHistory),
+          earlier: before ? 'more' : 'none',
+          handoffOffered: page.handoff?.offered,
+        });
         // A long live chat can push the answer that asked for a person off the latest page, and
         // its state with it: read it once (ADR-0044).
         if (config.handoff && before && !page.messages.some((message) => message.handoff)) {
@@ -545,7 +633,8 @@ export function createChatStore(
    */
   const recover = async (signal: AbortSignal): Promise<boolean> => {
     try {
-      const page = (await client.loadHistory(signal)).messages;
+      const latest = await client.loadHistory(signal);
+      const page = latest.messages;
       const { messages } = state;
       const after = (list: readonly { readonly role: string }[]): number =>
         list.findLastIndex((message) => message.role === 'user') + 1;
@@ -567,6 +656,8 @@ export function createChatStore(
           // Under the id it streamed with: the same element, announced once done, found by `end`.
           { ...fromHistory(answer), id: messages[mine]?.id ?? answer.id },
         ],
+        // In place of the `handoff.offer` the lost answer would have ended with.
+        handoffOffered: latest.handoff?.offered,
       });
       return true;
     } catch {
@@ -578,7 +669,7 @@ export function createChatStore(
     // Never keep the microphone on in a chat the visitor can't see.
     if (document.visibilityState === 'hidden') discardRecording();
     // A live chat isn't read while the page is hidden, and is read at once when it shows again.
-    sync(true);
+    sync(true, true);
   };
 
   const cancelUploads = (keys: Iterable<string>): void => {
@@ -687,6 +778,7 @@ export function createChatStore(
           });
         }
         if (event.type === 'error') fail(event);
+        else if (event.type === 'handoff.offer') set({ handoffOffered: event.offered });
         else apply(event);
       },
       controller.signal,
@@ -696,6 +788,7 @@ export function createChatStore(
     // The answer couldn't be resumed: the history has it once it is done.
     if (lost && !(await recover(controller.signal)) && !controller.signal.aborted) fail(lost);
     if (turn === controller) turn = undefined;
+    seen = Date.now();
     end(failed ? 'failed' : controller.signal.aborted ? 'stopped' : 'completed');
     if (controller.signal.aborted) {
       // The chat stopped mid-answer: nothing streams into it any more.
@@ -733,6 +826,7 @@ export function createChatStore(
       commenting: undefined,
       activity: null,
       busy: false,
+      handoffOffered: undefined,
     });
     if (identityReady && run) loadHistory();
   };
@@ -783,6 +877,7 @@ export function createChatStore(
       const mine = conversation;
       const author = present();
       const { place } = client;
+      seen = Date.now();
       if (picked === undefined) returned = '';
       set({
         ...(picked === undefined ? { draft: '', ...(toTeam ? {} : { files: [] }) } : {}),
@@ -798,6 +893,7 @@ export function createChatStore(
             attachments: files.length,
             files,
             status: 'done',
+            at: Date.now(),
           },
         ],
       });
@@ -979,6 +1075,7 @@ export function createChatStore(
         error: undefined,
         busy: false,
         commenting: undefined,
+        handoffOffered: undefined,
       });
       events.emit({ type: 'conversation.reset', bot });
       focus('input');
@@ -1068,27 +1165,26 @@ export function createChatStore(
     },
 
     async handoff() {
+      // Not while a person is asked or writing.
+      if (state.phase !== 'ready' || liveChat(state.messages)) return;
+      const waits = handoffWaits(state.messages);
+      // The handoff's form is still open: the visitor goes back to it, and nothing is asked again
+      // (ADR-0056, decision 2). Nothing either while it, or a request, is on its way.
+      if (waits !== true && waits?.state === 'open') focus(`form:${waits.handle}`, true);
       const answer = state.messages.findLast((message) => message.role === 'assistant');
-      // Not while one runs, while its form waits, or while a person is asked or writing.
-      if (
-        state.phase !== 'ready' ||
-        !answer ||
-        answer.handoff === 'requested' ||
-        liveChat(state.messages)
-      ) {
-        return;
-      }
+      if (waits || !answer) return;
       const messageId = answer.id;
       apply({ type: 'handoff', messageId, state: 'requested' });
       set({ error: undefined });
       const here = present();
-      const { body, error } = await client.post('/handoff');
+      // Only a bot with `handoff.unavailable` gets the language, for its check, words and form.
+      const { body, error } = await client.post('/handoff', {
+        locale: config.handoffUnavailable && config.widget.locale,
+      });
       if (!here()) return;
-      // Checked as the stream's own events would be.
-      const reply = body as { state?: unknown; form?: object } | undefined;
-      const final = error
-        ? undefined
-        : parseEvent({ type: 'handoff', messageId, state: reply?.state });
+      // Checked as the stream's own events would be, the site's words included.
+      const reply = body as { form?: object } | undefined;
+      const final = error ? undefined : parseEvent({ ...reply, type: 'handoff', messageId });
       const form =
         reply?.form &&
         parseEvent({ ...reply.form, type: 'form', messageId, callId: nextLocalId() });
@@ -1096,8 +1192,14 @@ export function createChatStore(
         apply(final);
         if (form) apply(form);
       } else {
-        // Back to what the answer showed before (undefined: nothing).
-        apply({ type: 'handoff', messageId, state: answer.handoff as HandoffState });
+        // Back to what the answer showed before (undefined: nothing), its words included.
+        apply({
+          type: 'handoff',
+          messageId,
+          state: answer.handoff as HandoffState,
+          message: answer.handoffMessage,
+          link: answer.handoffLink,
+        });
         set({ error: error ?? t('error.upstream_error') });
       }
     },

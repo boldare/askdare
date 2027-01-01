@@ -174,13 +174,12 @@ describe('webhookHandoff', () => {
   });
 
   it('fails when the endpoint is unreachable', async () => {
-    const closed = url;
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
+    const error = await failure(webhookHandoff({ url, secret: SECRET })(report));
+    // Only now: a server started before the call can get the closed one's port, and never answer.
     server = createServer();
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-
-    const error = await failure(webhookHandoff({ url: closed, secret: SECRET })(report));
     expect(error.message).toBe('The handoff webhook could not be reached.');
   });
 

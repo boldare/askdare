@@ -109,8 +109,8 @@ const FEATURE_GROUPS: readonly {
         more: 'Handoff',
       },
       {
-        title: 'Live chat from Slack',
-        text: 'Your team answers in the same chat from a Slack thread. The bot stays silent until a ✅ ends it.',
+        title: 'Live chat with your team',
+        text: 'Your team answers in the same chat, from Slack or the admin console. The bot stays silent until they end it.',
         href: '/docs/handoff#live-chat',
         more: 'Live chat',
       },
@@ -199,7 +199,7 @@ const FEATURE_GROUPS: readonly {
       },
       {
         title: 'Not only OpenAI',
-        text: 'Run your bots on Claude and other models through OpenRouter, with conversations in your own store.',
+        text: 'Run your bots on Claude straight from Anthropic, or on other models through OpenRouter, with conversations in your own store.',
         href: '/docs/providers',
         more: 'Model providers',
       },
@@ -213,28 +213,28 @@ const FEATURE_GROUPS: readonly {
  */
 const NEW: readonly Feature[] = [
   {
-    title: 'Live chat from Slack',
-    text: 'After a handoff, a person answers the visitor in the same window.',
+    title: 'Claude, straight from Anthropic',
+    text: 'A new add-on runs your bots on Claude with your own Anthropic key.',
+    href: '/docs/providers#claude-from-anthropic',
+    more: 'Claude from Anthropic',
+  },
+  {
+    title: 'Live chat without Slack',
+    text: 'Your team answers visitors in the admin console, with Slack beside it or without.',
     href: '/docs/handoff#live-chat',
     more: 'Live chat',
   },
   {
-    title: 'Tickets in HubSpot and Zendesk',
-    text: 'Two add-ons turn a request for a person into a ticket.',
-    href: '/docs/handoff#hubspot',
-    more: 'Ticket add-ons',
+    title: 'When nobody is available',
+    text: 'You choose what visitors get: your own words, another form or a link.',
+    href: '/docs/handoff#while-nobody-is-available',
+    more: 'While nobody is available',
   },
   {
-    title: 'Models beyond OpenAI',
-    text: 'Claude Haiku 5.5, Claude Sonnet 5.6 and GLM 5.3 are tested through OpenRouter.',
-    href: '/docs/providers',
+    title: 'A fallback model',
+    text: 'Another model answers while the bot’s own provider is down.',
+    href: '/docs/providers#a-fallback-model',
     more: 'Model providers',
-  },
-  {
-    title: 'AI SDK and AG-UI',
-    text: 'askdare’s backend behind the chat components you already have.',
-    href: '/docs/ai-sdk',
-    more: 'AI SDK UI',
   },
 ];
 
@@ -407,7 +407,7 @@ export default async function Home({ searchParams }: { readonly searchParams: Se
         <section id="new" className="section features" aria-labelledby="new-title">
           <div className="feature-group-title">
             <h2 id="new-title">
-              <span>New in 0.9:</span> <strong>more ways in</strong>
+              <span>New in 0.10:</span> <strong>open models, and live chat without Slack</strong>
             </h2>
             <a className="link-button" href="/docs/whats-new">
               Everything new

@@ -76,7 +76,7 @@ You don't need it on a single server or a single dyno: the in-memory default res
 
 Each answer is a Redis stream under `<prefix>turn:<id>`, written in batches of events (a few writes per answer, not one per word). **The stream holds the answer's text.** It expires a few minutes after the answer's last event, with the time to live askdare gives it, and the add-on logs nothing about what it holds. Mention the database in your privacy notice as you would any store of chat content.
 
-Upstash's REST API can't block until a stream grows, so a reader that waits for the rest of an answer checks every 150 ms: about 7 commands a second for each visitor resuming a running answer, and none otherwise. `pollMs` changes the interval; longer saves commands, shorter shows the resumed text sooner.
+Upstash's REST API can't block until a stream grows, so a reader that waits for the rest of an answer checks every 150 ms. Each check is a script that Upstash [bills as three commands](https://upstash.com/docs/redis/overall/billing), the script and the two it runs, so that is about 20 commands a second for each visitor resuming a running answer, and none otherwise. `pollMs` changes the interval. Longer saves commands, shorter shows the resumed text sooner.
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -99,6 +99,10 @@ createChatHandler({
 It takes the same `url`, `token`, `redis` and `prefix` options as above; keys go under `<prefix>admin:`. Retention is set once, as `admin.retentionDays`: askdare passes it with every record it writes.
 
 Every dashboard query is answered from counters, sorted sets and summaries kept when a record is written, so no read scans the database; each write and read is one atomic script. Key names hold a hash of the conversation ID, never the ID, a visitor or any content: besides the hash, only your bot names and [prompt version](https://askdare.vercel.app/docs/prompt-versions) names, day numbers and fixed words.
+
+Each bot's live chat settings from the admin console (`admin.console.live.settings`) live in one hash, `<prefix>admin:live:settings`, with a field per bot, no expiry and no visitor's data.
+
+With `admin.console.live`, the list of live chats is the hash `<prefix>admin:live`, with a field per conversation and no message text, and who takes chats is the hash `<prefix>admin:live:attend`. Each mark that keeps a late write out, after a chat leaves the list or its conversation is deleted, is a key of its own under `<prefix>admin:live:m:`, which expires in an hour. No key name holds a conversation ID.
 
 Daily totals are kept per bot, prompt version and model, and the conversation and rating lists have a per-version index beside the per-bot one, so the dashboard filters every view by version.
 

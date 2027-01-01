@@ -423,8 +423,13 @@
     align-items: flex-end;
   }
 
-  /* Who wrote a person's message in a live chat (ADR-0044), above its bubble. */
+  /* Who wrote a person's message in a live chat (ADR-0044), above its bubble, level with the face. */
   [data-ask-part="author"]:where([data-ask-skin] *) {
+    display: flex;
+    align-items: center;
+    /* The face's height and its offset. */
+    min-height: 30px;
+    margin-top: 2px;
     color: var(--ask-color-muted);
     font-size: 0.75rem;
     font-weight: 600;
@@ -779,6 +784,29 @@
     background: var(--ask-color-muted);
   }
 
+  /* The site's own words (ADR-0056) keep their line feeds. */
+  :is([data-ask-part="handoff-status"], [data-ask-part="form-title"]):where([data-ask-skin] *) {
+    white-space: pre-line;
+  }
+
+  /* The site's link while nobody is available: its own line, a target of at least 24px. */
+  [data-ask-part="handoff-link"]:where([data-ask-skin] *) {
+    display: flex;
+    align-self: flex-start;
+    align-items: center;
+    min-height: 24px;
+    color: var(--ask-color-accent);
+    font-size: 0.88rem;
+    line-height: 1.4;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
+  }
+
+  [data-ask-part="handoff-link"]:focus-visible:where([data-ask-skin] *) {
+    outline: 2px solid var(--ask-color-accent);
+    outline-offset: 2px;
+  }
+
   [data-ask-part="handoff-status"][data-state="requested"]:where([data-ask-skin] *)::before {
     width: 12px;
     height: 12px;
@@ -817,9 +845,104 @@
 
   [data-ask-part="notice-time"]:where([data-ask-skin] *) {
     margin-inline-start: 0.35em;
+    font-size: 0.65rem;
     white-space: nowrap;
-    opacity: 0.75;
     font-variant-numeric: tabular-nums;
+  }
+
+  /*
+   * When messages were written (ADR-0058): a separator per day, as a notice is, and a small time
+   * under a message, on its side. Muted text at full opacity, so each preset's contrast for
+   * secondary text holds.
+   */
+  [data-ask-part="day"]:where([data-ask-skin] *) {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--ask-space);
+    margin: calc(var(--ask-space) * 0.5) 0;
+    color: var(--ask-color-muted);
+    font-size: 0.6875rem;
+    line-height: 1.4;
+    text-align: center;
+    animation: ask-rise 260ms var(--ask-ease) both;
+  }
+
+  [data-ask-part="day"]:where([data-ask-skin] *)::before,
+  [data-ask-part="day"]:where([data-ask-skin] *)::after {
+    flex: 1 1 calc(var(--ask-space) * 2);
+    min-width: calc(var(--ask-space) * 2);
+    height: 1px;
+    background: var(--ask-color-border);
+    content: "";
+  }
+
+  /* One width, wider than "12:59 PM", so the layout doesn't follow the clock. */
+  [data-ask-part="message-time"]:where([data-ask-skin] *) {
+    position: relative;
+    display: inline-block;
+    min-inline-size: 5em;
+    margin-top: -2px;
+    border-radius: 4px;
+    color: var(--ask-color-muted);
+    font-size: 0.65rem;
+    line-height: 1.4;
+    opacity: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-ask-part="message"][data-role="user"]
+    [data-ask-part="message-time"]:where([data-ask-skin] *) {
+    text-align: end;
+  }
+
+  [data-ask-part="message-time"]:focus-visible:where([data-ask-skin] *) {
+    outline: 2px solid var(--ask-color-accent);
+    outline-offset: 2px;
+  }
+
+  /*
+   * The full date and time on hover, focus or a tap, from the time's `data-full`, until Escape hides
+   * it (`data-dismissed`). No gap below it, so the pointer can move onto it. Its alternative text is
+   * empty, so screen readers read only the copy inside the time, once.
+   */
+  [data-ask-part="message-time"]:is(:hover, :focus):not([data-dismissed]):where(
+    [data-ask-skin] *
+  )::after {
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    z-index: 1;
+    width: max-content;
+    max-width: 240px;
+    padding: 4px 8px;
+    border: 1px solid var(--ask-color-border);
+    border-radius: var(--ask-radius-small);
+    background: var(--ask-color-background);
+    box-shadow: var(--ask-shadow);
+    color: var(--ask-color-text);
+    font-size: 0.75rem;
+    content: attr(data-full) / "";
+    text-align: start;
+    white-space: normal;
+  }
+
+  [data-ask-part="message"][data-role="user"]
+    [data-ask-part="message-time"]:is(:hover, :focus):not([data-dismissed]):where(
+      [data-ask-skin] *
+    )::after {
+    right: 0;
+    left: auto;
+  }
+
+  /* `messages: 'hover'`: in its place and read by screen readers, seen on hover or focus. */
+  [data-ask-part="message-time"][data-hover]:where([data-ask-skin] *) {
+    opacity: 0;
+  }
+
+  [data-ask-part="message"]:is(:hover, :focus-within)
+    [data-ask-part="message-time"][data-hover]:where([data-ask-skin] *) {
+    opacity: 1;
   }
 
   [data-ask-part="form"]:where([data-ask-skin] *) {

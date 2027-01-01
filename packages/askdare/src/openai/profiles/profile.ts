@@ -4,8 +4,9 @@
  * to OpenAI, exactly as before.
  */
 
-/** When a model may call `suggest_replies` (ADR-0026, decision 6), or that it never may. */
-export type RepliesMode = 'after' | 'before' | 'off';
+import type { ModelSettingName } from '../../model/model-provider';
+import type { RefusedModel } from '../../model/provider-checks';
+import type { RepliesMode } from '../../turn/port';
 
 /** How one model behaves on a provider: an entry of the app's model map, with its defaults. */
 export interface ProfileModel {
@@ -21,9 +22,6 @@ const DEFAULT_MODEL: ProfileModel = {
   promptCache: false,
   structuredOutputs: false,
 };
-
-/** A `defineBot` name of a model setting that a provider may honour (ADR-0036). */
-export type ModelSettingName = 'model.reasoning.effort' | 'model.verbosity';
 
 /** What the provider does besides answering with text and function calls. */
 export interface ProfileCapabilities {
@@ -66,12 +64,6 @@ export type Classification =
   | { readonly kind: 'blocked'; readonly advice: string }
   | { readonly kind: 'temporary'; readonly advice?: string | undefined };
 
-/** Why a model ID is refused at startup, after "its model …", and what to do instead. */
-export interface RefusedModel {
-  readonly problem: string;
-  readonly fix: string;
-}
-
 /** A server that speaks the Responses API, as the gateway sees it. */
 export interface ProviderProfile {
   /** Marks the native items it wrote, so none is replayed to another provider; also in reports. */
@@ -80,6 +72,8 @@ export interface ProviderProfile {
   readonly label: string;
   /** The environment variable its API key is read from. */
   readonly keyVariable: string;
+  /** The factory an app calls, such as `openRouter`, to name a key given to it. */
+  readonly factory: string;
   readonly baseURL: string;
   /** Sent with every request. */
   readonly headers: Readonly<Record<string, string>>;

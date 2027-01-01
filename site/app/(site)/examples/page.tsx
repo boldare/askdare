@@ -110,6 +110,12 @@ const RECIPES: readonly Example[] = [
     href: '/docs/recipe-travel-desk',
     more: 'Travel desk recipe',
   },
+  {
+    title: 'Keeping data in the EU',
+    text: 'For sites that must keep chat data in the EU: the setup, what each part covers and what was tested.',
+    href: '/docs/recipe-eu',
+    more: 'EU recipe',
+  },
 ];
 
 function ExampleList({ examples }: { readonly examples: readonly Example[] }) {

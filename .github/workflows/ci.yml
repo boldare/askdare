@@ -220,6 +220,27 @@ jobs:
           ASKDARE_MODEL: build-only-placeholder
           NEXT_TELEMETRY_DISABLED: 1
 
+  packs:
+    # The adopter path, as released: the packed packages in a fresh create-next-app, init, doctor,
+    # Turbopack and webpack builds, and a chat against the mock (scripts/verify-packs.mjs). Here too,
+    # not only in canary.yml, which runs on `main`: a release branch can break it for weeks unseen.
+    name: packed packages in a fresh app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+        # A download that hangs would hold the job for six hours.
+        timeout-minutes: 10
+      - run: pnpm verify:packs
+
   visual:
     # Pixel baselines depend on font rendering, so they run in the same image the -linux baselines
     # were made in (scripts/visual-linux.sh). Keep the tag in step with @playwright/test.
@@ -277,6 +298,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821 # v3.100.2
+      - uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47 # v3.101.0
         with:
           extra_args: --results=verified,unknown

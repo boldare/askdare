@@ -68,6 +68,7 @@ beforeEach(() => {
   reported.length = 0;
   outcome = async (token) => token === 'human';
   handler = createRequestHandler({
+    openaiFiles: () => gateway,
     bots: [plain, guarded],
     basePath: '/api/chat',
     assets,

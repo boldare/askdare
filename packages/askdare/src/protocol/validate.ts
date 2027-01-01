@@ -21,11 +21,20 @@ import {
   MAX_MESSAGE_FORMS,
   MIN_FORM_OPTIONS,
 } from './forms';
-import { HANDOFF_STATES, type HandoffResponse, type HandoffState } from './handoff';
+import {
+  HANDOFF_STATES,
+  type HandoffResponse,
+  type HandoffState,
+  isHandoffLink,
+  isHandoffLinkLabel,
+  isHandoffLinkUrl,
+  isHandoffMessage,
+} from './handoff';
 import {
   HISTORY_CURSOR_MAX,
   type HistoryMessage,
   type HistoryResponse,
+  MAX_INSTANT,
   MAX_NOTICES,
 } from './history';
 import {
@@ -51,8 +60,11 @@ const record = (value: unknown): value is Fields =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown, min = 0, max = Number.POSITIVE_INFINITY): value is string =>
   typeof value === 'string' && value.length >= min && value.length <= max;
-const integer = (value: unknown, min: number): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
+const integer = (value: unknown, min: number, max?: number): value is number =>
+  typeof value === 'number' &&
+  Number.isSafeInteger(value) &&
+  value >= min &&
+  !(max !== undefined && value > max);
 const oneOf = <T extends string>(value: unknown, options: readonly T[]): value is T =>
   options.includes(value as T);
 const handoffState = (value: unknown): value is HandoffState => oneOf(value, HANDOFF_STATES);
@@ -156,6 +168,11 @@ const CITATION = { index: is((value) => integer(value, 1)), title: string(1), 'u
 const TOOL_UI = { callId: id, name: pattern(TOOL_NAME), data: is(isToolUiData) };
 const replies: Parse = (value) => (isReplyList(value) ? [...value] : undefined);
 const handoff = among(HANDOFF_STATES);
+/** The site's words while nobody is available (ADR-0056), by the rules of ./handoff.ts. */
+const WORDS = {
+  'message?': is(isHandoffMessage),
+  'link?': object({ url: is(isHandoffLinkUrl), label: is(isHandoffLinkLabel) }),
+};
 /** A card's fields, but its state and handle (ADR-0038). */
 const APPROVAL = { callId: id, name: pattern(TOOL_NAME), summary: is(isApprovalSummary) };
 const approvalHandle = string(1, MAX_APPROVAL_HANDLE);
@@ -191,7 +208,8 @@ const EVENTS: Readonly<Record<ProtocolEvent['type'], Readonly<Record<string, Par
   },
   'tool.ui': { messageId: id, ...TOOL_UI },
   replies: { messageId: id, items: replies },
-  handoff: { messageId: id, state: handoff },
+  handoff: { messageId: id, state: handoff, ...WORDS },
+  'handoff.offer': { messageId: id, offered: is((value) => typeof value === 'boolean') },
   form: {
     messageId: id,
     callId: id,
@@ -279,14 +297,24 @@ export function parseForms(value: unknown): readonly ChatForm[] | undefined {
 /** The answer of `POST /handoff`, or undefined when it breaks the protocol. */
 export function parseHandoffResponse(value: unknown): HandoffResponse | undefined {
   if (!record(value) || !handoffState(value['state'])) return undefined;
-  const { state, form } = value;
-  if (form === undefined) return { state };
+  const { state, form, message, link } = value;
+  if (message !== undefined && !isHandoffMessage(message)) return undefined;
+  if (link !== undefined && !isHandoffLink(link)) return undefined;
+  const words = {
+    ...(message === undefined ? {} : { message }),
+    ...(link === undefined ? {} : { link: { url: link.url, label: link.label } }),
+  };
+  if (form === undefined) return { state, ...words };
   return state === 'requested' &&
     record(form) &&
     formName(form['name']) &&
     formHandle(form['handle']) &&
     oneOf(form['purpose'], ['handoff', 'message'] as const)
-    ? { state, form: { name: form['name'], handle: form['handle'], purpose: form['purpose'] } }
+    ? {
+        state,
+        form: { name: form['name'], handle: form['handle'], purpose: form['purpose'] },
+        ...words,
+      }
     : undefined;
 }
 
@@ -335,7 +363,7 @@ const HISTORY_MESSAGE = object({
   'ai~': ai,
   'replies?': replies,
   'ui?': list(object(TOOL_UI), 1, MAX_TOOL_UI, 'callId'),
-  'handoff?': object({ state: handoff }),
+  'handoff?': object({ state: handoff, ...WORDS }),
   'forms?': list(
     object({
       callId: id,
@@ -356,18 +384,20 @@ const HISTORY_MESSAGE = object({
   'notices?': list(
     object({
       state: among(['waiting', 'live', 'ended', 'missed']),
-      at: is((value) => integer(value, 0)),
+      at: is((value) => integer(value, 0, MAX_INSTANT)),
       'name?': is(isPersonName),
     }),
     1,
     MAX_NOTICES,
   ),
+  // When the store wrote the message (ADR-0058).
+  'at?': is((value) => integer(value, 1, MAX_INSTANT)),
 });
 
 /**
  * One history message. A person's is an answer with text only, and only it may have a name and a
  * picture: the fields kept are the five every message has, `author`, maybe `name` and `avatar`,
- * and the notices any message may have.
+ * and the notices and time any message may have.
  */
 const historyMessage: Parse = (value) => {
   const message = HISTORY_MESSAGE(value) as HistoryMessage | undefined;
@@ -376,7 +406,7 @@ const historyMessage: Parse = (value) => {
       ? message.role === 'assistant' &&
         message.citations.length + message.attachments === 0 &&
         Object.keys(message).every((key) =>
-          /^(id|role|text|citations|attachments|author|name|avatar|notices)$/.test(key),
+          /^(id|role|text|citations|attachments|author|name|avatar|notices|at)$/.test(key),
         )
       : !('name' in message || 'avatar' in message))
     ? message
@@ -388,6 +418,7 @@ export function parseHistory(value: unknown): HistoryResponse | undefined {
   return shape(value, {
     messages: list(historyMessage, 0),
     'before?': string(1, HISTORY_CURSOR_MAX),
+    'handoff?': object({ offered: is((value) => typeof value === 'boolean') }),
   }) as HistoryResponse | undefined;
 }
 
@@ -401,5 +432,6 @@ export function parseLive(value: unknown): LiveResponse | undefined {
       return parsed?.author && parsed.text.length <= MAX_LIVE_TEXT ? parsed : undefined;
     }, 0),
     'after?': string(1, LIVE_CURSOR_MAX),
+    ...WORDS,
   }) as LiveResponse | undefined;
 }

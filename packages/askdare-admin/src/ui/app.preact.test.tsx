@@ -172,6 +172,32 @@ describe('dashboard app', () => {
     render(null, root);
   });
 
+  it('adds the turns that moved to a fallback model to the Turns tile, when there are any', async () => {
+    const days = answers['days'] as { totals: object };
+    const turnsTile = async (fallbackTurns: number) => {
+      const withMoves: DashboardHost = {
+        call: async (action) =>
+          action === 'days'
+            ? { ...days, totals: { ...days.totals, turns: 5, failed: 3, fallbackTurns } }
+            : answers[action],
+      };
+      const root = document.createElement('div');
+      document.body.append(root);
+      await act(() => render(<App host={withMoves} />, root));
+      await flush();
+      await act(() => click(root, 'Overview'));
+      await flush();
+      const tile = [...root.querySelectorAll('.ad-tile')].find((each) =>
+        each.textContent?.startsWith('Turns'),
+      );
+      const text = tile?.textContent;
+      render(null, root);
+      return text;
+    };
+    expect(await turnsTile(2)).toBe('Turns53 failed · 2 moved to a fallback model');
+    expect(await turnsTile(0)).toBe('Turns53 failed');
+  });
+
   it('shows a cost that may miss a billed call as "at least"', async () => {
     const row = {
       day: '2026-11-25',
@@ -216,6 +242,60 @@ describe('dashboard app', () => {
     expect(table(0)[0]).toContain('2026-11-252.00');
     expect(table(0)[1]).toContain('2026-11-24at least 1.00');
     expect(table(1)[0]).toContain('at least 3.00');
+    render(null, root);
+  });
+
+  it('shows the cache writes of each bot and model, summed over the days', async () => {
+    const row = {
+      day: '2026-11-25',
+      bot: 'support',
+      model: 'model-a',
+      turns: 3,
+      failed: 0,
+      unanswered: 0,
+      tokens: { input: 4000, cachedInput: 1000, cacheWrite: 1000, output: 100 },
+      cost: 2,
+      webSearchCalls: 0,
+      webSearchCost: 0,
+    };
+    const days = answers['days'] as { totals: object };
+    const host: DashboardHost = {
+      call: async (action) =>
+        action === 'days'
+          ? {
+              ...days,
+              models: [
+                row,
+                { ...row, day: '2026-11-24', tokens: { ...row.tokens, cacheWrite: 500 } },
+              ],
+              totals: { ...days.totals, turns: 6, cost: 4 },
+            }
+          : answers[action],
+    };
+    const root = document.createElement('div');
+    document.body.append(root);
+    await act(() => render(<App host={host} />, root));
+    await flush();
+    await act(() => click(root, 'Overview'));
+    await flush();
+    const headers = [...(root.querySelectorAll('thead')[1]?.querySelectorAll('th') ?? [])].map(
+      (cell) => cell.textContent,
+    );
+    expect(headers).toEqual([
+      'Bot',
+      'Model',
+      'Turns',
+      'Input tokens',
+      'Cached',
+      'Cache writes',
+      'Output tokens',
+      'Cost',
+      'Web search',
+    ]);
+    const rows = [...(root.querySelectorAll('tbody')[1]?.querySelectorAll('tr') ?? [])];
+    expect(rows).toHaveLength(1);
+    const cells = [...(rows[0]?.children ?? [])].map((cell) => cell.textContent);
+    expect(cells[headers.indexOf('Cache writes')]).toBe('1,500');
     render(null, root);
   });
 

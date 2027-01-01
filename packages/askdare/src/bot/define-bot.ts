@@ -1,9 +1,18 @@
 import { z } from 'zod';
 import { isEmbedPath } from '../base-path';
 import { type Form, MAX_BOT_FORMS } from '../forms/define-form';
+import { type FormText, formTextProblem, normalizeFormText } from '../forms/form-text';
 import { canonicalLocale, TEXT_KEYS, type TextKey, textLocale, textsFor } from '../i18n/texts';
 import type { KnowledgeIndex } from '../knowledge/port';
 import { SEARCH_KNOWLEDGE } from '../knowledge/tool';
+import {
+  isHandoffLinkLabel,
+  isHandoffLinkUrl,
+  isHandoffMessage,
+  MAX_HANDOFF_LINK_LABEL,
+  MAX_HANDOFF_LINK_URL,
+  MAX_HANDOFF_MESSAGE,
+} from '../protocol/handoff';
 import type { HumanVerifier } from '../security/human-verifier';
 import type { VisitorIdentity } from '../security/identity';
 import { PRESET_NAMES, type PresetName } from '../theme/presets';
@@ -15,6 +24,7 @@ import {
   themeDefinitionSchema,
   themeWarnings,
 } from '../theme/theme';
+import { checkTimes, type MessageTimes, type ResolvedTimes, resolveTimes } from '../times/options';
 import type { Tool } from '../tools/define-tool';
 import { HANDOFF } from '../tools/handoff';
 import { modelForms, SHOW_FORM } from '../tools/show-form';
@@ -51,7 +61,10 @@ export interface BotContext {
 }
 
 export interface BotLimits {
-  /** Upper bound for each model response. Default 1024. */
+  /**
+   * Upper bound for each model response. Default 1024, or the default of the bot's model adapter,
+   * such as 4096 on `@boldare/askdare-anthropic`, except on a turn's last step.
+   */
   readonly maxOutputTokens?: number;
   /** Longest accepted user message, in characters. Default 4000. */
   readonly maxInputChars?: number;
@@ -208,7 +221,10 @@ export interface AttachmentConfig {
 export interface HandoffAvailabilityContext {
   readonly bot: string;
   readonly locale: string;
-  /** The signed-in user, verified (ADR-0009); undefined when anonymous. */
+  /**
+   * The signed-in user, verified (ADR-0009). Undefined when anonymous, and always after a missed
+   * chat (`handoff.unavailable.afterMissed`).
+   */
   readonly identity?: VisitorIdentity | undefined;
 }
 
@@ -232,7 +248,8 @@ export interface LiveChatLimits {
 
 /**
  * Live chat after a handoff (ADR-0044): the request opens a chat in `createChatHandler`'s
- * `liveChannel`, and the bot is silent while a person is asked or writing.
+ * `liveChannel`, one the admin console answers with `admin.console.live` (ADR-0055), or both, as
+ * `answerIn` says. The bot is silent while a person is asked or writing.
  */
 export interface LiveChatConfig {
   /** Minutes a request waits for a person, 1 to 120; then it is `missed`. Default 10. */
@@ -242,6 +259,47 @@ export interface LiveChatConfig {
   /** Show the person's display name instead of the label `handoff.person`. Default `false`. */
   readonly names?: boolean;
   readonly limits?: LiveChatLimits;
+  /**
+   * The whole conversation for the person who joins: the request keeps the newest messages, and
+   * the earlier ones follow in its thread, oldest first. Needs `handoff.content: 'transcript'` and
+   * a live channel with `earlier()`. `true` is `{ maxMessages: 200, maxCharacters: 100_000 }`.
+   * Default `false`.
+   */
+  readonly wholeConversation?: boolean | LiveWholeConversation;
+  /**
+   * Where a new chat opens (ADR-0057). `'both'`, the default, changes nothing: wherever
+   * `createChatHandler` has set something up. `'channel'` opens it in the `liveChannel` only, and
+   * `'console'` in the admin console only (`admin.console.live`). A place the handler hasn't set
+   * up stops the route from loading. A chat keeps the place it opened in.
+   */
+  readonly answerIn?: 'both' | 'channel' | 'console';
+  /**
+   * A colleague who may answer the bot's live chats can join a conversation from its review in the
+   * admin console, though the visitor never asked for a person (ADR-0055, decision 8). Needs
+   * `admin.console.live`, and the route refuses to load with `answerIn: 'channel'`. `true` is
+   * `{ checkSeconds: 15, notice: true }`. Default `false`.
+   */
+  readonly join?: boolean | LiveJoin;
+}
+
+/** A person from the team may join a conversation nobody asked for (ADR-0055, decision 8). */
+export interface LiveJoin {
+  /** How often an open chat looks for a person who joined, in seconds: 5 to 60, or `false` for never. Default 15. */
+  readonly checkSeconds?: number | false;
+  /** Adds a sentence to the AI notice saying that the team can read the chat and join it. Default `true`. */
+  readonly notice?: boolean;
+}
+
+/**
+ * How much of the conversation the person gets with `handoff.live.wholeConversation`. Both limits
+ * count back from the newest message the request carries, the request's own included, and leave
+ * the oldest messages out.
+ */
+export interface LiveWholeConversation {
+  /** Messages at most, 1 to 1,000. Default 200. */
+  readonly maxMessages?: number;
+  /** Characters at most over the messages' text, in UTF-16 code units, 4,000 to 400,000. Default 100,000. */
+  readonly maxCharacters?: number;
 }
 
 /** A bot's live chat settings, resolved. Internal. */
@@ -250,11 +308,21 @@ export interface ResolvedLiveChat {
   readonly idleMinutes: number;
   readonly names: boolean;
   readonly limits: Required<LiveChatLimits>;
+  /** Off when undefined. */
+  readonly wholeConversation:
+    | { readonly maxMessages: number; readonly maxCharacters: number }
+    | undefined;
+  /** Absent for `'both'`. */
+  readonly answerIn?: 'channel' | 'console' | undefined;
+  /** Off when undefined. */
+  readonly join: { readonly checkSeconds: number | false; readonly notice: boolean } | undefined;
 }
 
 /**
  * Handoff to a person (ADR-0030): the model may call the `handoff` tool and the chat shows a "Talk
- * to a person" control. Requests go to `createChatHandler`'s `onHandoff`, which is then required.
+ * to a person" control. Requests go to `createChatHandler`'s `onHandoff`, or its `liveChannel`,
+ * and one of them is then required. A bot with `live` can have `admin.console.live` instead, and
+ * `live.answerIn` picks between them.
  */
 export interface HandoffConfig {
   /** The model may call the reserved `handoff` tool. Default `true`. */
@@ -279,10 +347,75 @@ export interface HandoffConfig {
   readonly content?: 'none' | 'summary' | 'transcript';
   readonly limits?: HandoffLimits;
   /**
-   * Live chat after the handoff (ADR-0044); `true` for the defaults. Needs `liveChannel` in
-   * `createChatHandler`. Off when absent: the request goes one way, as in ADR-0030.
+   * Live chat after the handoff (ADR-0044). `true` takes the defaults. Needs `liveChannel` or
+   * `admin.console.live` in `createChatHandler`, as `answerIn` names. Off when absent: the request
+   * goes one way, as in ADR-0030.
    */
   readonly live?: boolean | LiveChatConfig;
+  /**
+   * What happens while `available` says nobody is there (ADR-0056): whether a person is still
+   * offered, which form takes a message, and the site's own words and link. Needs `available`.
+   * Without it, nothing changes.
+   */
+  readonly unavailable?: HandoffUnavailable;
+}
+
+/** A link the visitor can follow while nobody is available (ADR-0056). */
+export interface HandoffLink {
+  /**
+   * An `https:`, `mailto:` or `tel:` URL of at most 2,048 characters, with no user name or
+   * password. An `https:` URL has a host.
+   */
+  readonly url: string;
+  /** Plain text on one line, up to 120 characters: one string, or one per language. */
+  readonly label: FormText;
+}
+
+/**
+ * The choices for a time when nobody is available (ADR-0056). Words and links come from your
+ * code, never from the model. A function gets what `available` gets and shares its two seconds,
+ * except after a missed chat (see `afterMissed`): then it gets no identity and has two seconds of
+ * its own. When it returns nothing, the visitor gets the default text or no link. When it throws,
+ * runs out of time or returns something invalid, `onError` hears its name only, with the same
+ * result.
+ */
+export interface HandoffUnavailable {
+  /**
+   * Whether a person is still offered while nobody is available. `false` (the default) changes
+   * nothing. With `true` or `'button'`, each answer tells the chat whether a person is offered,
+   * for its button. `true` also takes the model's tool away for an answer whose check found
+   * nobody before its first model call, and tells the model why. `true` loses the messages of
+   * visitors who would have written, so prefer a form.
+   */
+  readonly hide?: boolean | 'button';
+  /**
+   * The name of a form in `forms` that takes a message while nobody is available, or `false` for
+   * none: the request then ends `unavailable`. Default: `form`.
+   */
+  readonly form?: string | false;
+  /**
+   * Your words in place of the default text (the `handoff.unavailable` text, or the form's title):
+   * plain text up to 500 characters, with line feeds but no other control character. One string,
+   * one per language, or a function. Default: the texts.
+   */
+  readonly message?:
+    | FormText
+    | ((
+        context: HandoffAvailabilityContext,
+      ) => FormText | undefined | Promise<FormText | undefined>);
+  /** Where else the visitor can go, such as a booking page, or a function that returns it. */
+  readonly link?:
+    | HandoffLink
+    | ((
+        context: HandoffAvailabilityContext,
+      ) => HandoffLink | undefined | Promise<HandoffLink | undefined>);
+  /**
+   * Whether the same form, message and link are offered once a live chat request has waited
+   * `handoff.live.waitMinutes` with nobody joining. Default `false`. Needs `handoff.live` and
+   * something to offer. A visitor whose request carried an email gets no form. The functions get
+   * the request's language and no identity.
+   */
+  readonly afterMissed?: boolean;
 }
 
 /** A bot's handoff settings, resolved. Internal. */
@@ -295,6 +428,19 @@ export interface ResolvedHandoff {
   readonly limits: Required<HandoffLimits>;
   /** Off when undefined. */
   readonly live: ResolvedLiveChat | undefined;
+  /** Undefined without the option: the steps of 0.9 while nobody is available. */
+  readonly unavailable: ResolvedUnavailable | undefined;
+}
+
+/** `handoff.unavailable`, resolved. Internal. */
+export interface ResolvedUnavailable {
+  readonly hide: boolean | 'button';
+  /** The form that takes a message, `false` for none. */
+  readonly form: Form | false;
+  /** Static words are checked, trimmed and have canonical tags. */
+  readonly message: HandoffUnavailable['message'];
+  readonly link: HandoffUnavailable['link'];
+  readonly afterMissed: boolean;
 }
 
 export interface VoiceConfig {
@@ -384,6 +530,14 @@ export interface WidgetConfig {
       | { readonly theme: PresetName | ThemeDefinition; readonly css?: string }
     >
   >;
+  /**
+   * When messages were written, in the visitor's chat (ADR-0058). By default only the messages of a
+   * live chat show times (`show: 'live'`), one under each group one author wrote within 5 minutes
+   * (`messages: 'group'`, `groupMinutes: 5`), with a separator per day (`days: true`) and the
+   * visitor's language's clock (`clock: 'auto'`). `true` is `'all'`, and `false` shows only a live
+   * chat's lines with their times.
+   */
+  readonly times?: boolean | 'live' | 'all' | MessageTimes;
 }
 
 /** One of a bot's looks, resolved: its theme and the CSS that goes with it. */
@@ -422,6 +576,8 @@ export interface BotWidget {
   readonly theme: ResolvedTheme;
   /** The looks besides the default one, by name (ADR-0041); empty for a bot with one look. */
   readonly looks: Readonly<Record<string, BotLook>>;
+  /** Where and how the chat shows message times, with every option set (ADR-0058). */
+  readonly times: ResolvedTimes;
 }
 
 /** Another version of a bot's instructions (ADR-0039). Everything else is the bot's. */
@@ -574,6 +730,8 @@ export interface Bot extends BotHandle {
       }
     | undefined;
   readonly limits: ResolvedLimits;
+  /** Whether the definition sets `limits.maxOutputTokens`, so a model adapter sends no default of its own. */
+  readonly ownOutputLimit: boolean;
   readonly tools: readonly Tool[];
   readonly pageContext: boolean;
   readonly knowledge: ResolvedKnowledge | undefined;
@@ -847,9 +1005,56 @@ const definitionShape = z.object({
                     })
                     .strict()
                     .optional(),
+                  wholeConversation: z
+                    .union([
+                      z.boolean(),
+                      z
+                        .object({
+                          // Not `.int()`: inside these unions its error loses the option's name.
+                          maxMessages: z
+                            .number()
+                            .min(1)
+                            .max(1_000)
+                            .refine(Number.isInteger, 'must be an integer')
+                            .optional(),
+                          maxCharacters: z
+                            .number()
+                            .min(4_000)
+                            .max(400_000)
+                            .refine(Number.isInteger, 'must be an integer')
+                            .optional(),
+                        })
+                        .strict(),
+                    ])
+                    .optional(),
+                  // Checked in `definitionSchema`: a failed enum inside these unions loses its path.
+                  answerIn: z.unknown().optional(),
+                  join: z
+                    .union([
+                      z.boolean(),
+                      z
+                        .object({
+                          // Checked in `definitionSchema`, so a failure keeps the option's path.
+                          checkSeconds: z.unknown().optional(),
+                          notice: z.unknown().optional(),
+                        })
+                        .strict(),
+                    ])
+                    .optional(),
                 })
                 .strict(),
             ])
+            .optional(),
+          // Checked in `definitionSchema`: a failed type inside this union would lose its path.
+          unavailable: z
+            .object({
+              hide: z.unknown().optional(),
+              form: z.unknown().optional(),
+              message: z.unknown().optional(),
+              link: z.unknown().optional(),
+              afterMissed: z.unknown().optional(),
+            })
+            .strict()
             .optional(),
         })
         .strict()
@@ -1003,6 +1208,17 @@ const definitionShape = z.object({
           }
         })
         .optional(),
+      // The console's rules (`admin.console.times`), reported as the schema's own issues.
+      times: z
+        .unknown()
+        .superRefine((value, context) => {
+          const checked = checkTimes(value, 'live');
+          if ('rule' in checked) {
+            const path = checked.key === '' ? [] : [checked.key];
+            context.addIssue({ code: 'custom', path, message: checked.rule });
+          }
+        })
+        .optional(),
     })
     .optional(),
   transparency: z
@@ -1054,6 +1270,15 @@ function checkVersions(
   }
 }
 
+const ANSWER_IN: readonly NonNullable<LiveChatConfig['answerIn']>[] = [
+  'both',
+  'channel',
+  'console',
+];
+
+const wholeFrom = (value: unknown, min: number, max: number): boolean =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+
 const definitionSchema = definitionShape.superRefine((definition, context) => {
   checkVersions(definition, context);
   const { handoff } = definition;
@@ -1065,6 +1290,47 @@ const definitionSchema = definitionShape.superRefine((definition, context) => {
       message: `must name a form in forms, got "${name}"`,
     });
   }
+  // The earlier messages go to the live channel, so the bot's content level must allow them all.
+  const live = typeof handoff === 'object' ? handoff.live : undefined;
+  const content = typeof handoff === 'object' ? (handoff.content ?? 'none') : 'none';
+  if (typeof live === 'object' && live.wholeConversation && content !== 'transcript') {
+    context.addIssue({
+      code: 'custom',
+      path: ['handoff', 'live', 'wholeConversation'],
+      message: `needs handoff.content 'transcript', got '${content}'`,
+    });
+  }
+  const answerIn = typeof live === 'object' ? live.answerIn : undefined;
+  if (answerIn !== undefined && !ANSWER_IN.some((place) => place === answerIn)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['handoff', 'live', 'answerIn'],
+      message: "must be 'both', 'channel' or 'console'",
+    });
+  }
+  const join = typeof live === 'object' ? live.join : undefined;
+  if (typeof join === 'object') {
+    const { checkSeconds, notice } = join;
+    if (checkSeconds !== undefined && checkSeconds !== false && !wholeFrom(checkSeconds, 5, 60)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['handoff', 'live', 'join', 'checkSeconds'],
+        message: 'must be a whole number from 5 to 60, or false',
+      });
+    }
+    if (notice !== undefined && typeof notice !== 'boolean') {
+      context.addIssue({
+        code: 'custom',
+        path: ['handoff', 'live', 'join', 'notice'],
+        message: 'must be true or false',
+      });
+    }
+  }
+  if (typeof handoff === 'object' && handoff.unavailable) {
+    for (const issue of unavailableIssues(handoff, definition.forms ?? [])) {
+      context.addIssue({ code: 'custom', ...issue });
+    }
+  }
   if (definition.webSearch && definition.webSearch.when !== 'always' && !definition.knowledge) {
     context.addIssue({
       code: 'custom',
@@ -1074,18 +1340,154 @@ const definitionSchema = definitionShape.superRefine((definition, context) => {
   }
 });
 
+/**
+ * What is wrong with a `handoff.unavailable.message` (ADR-0056), or undefined: as a form's text,
+ * up to 500 characters, and plain text with no control character but a line feed.
+ */
+export function handoffMessageProblem(text: unknown): string | undefined {
+  const problem = formTextProblem(text, MAX_HANDOFF_MESSAGE);
+  if (problem !== undefined) return problem;
+  const values = typeof text === 'string' ? [text] : Object.values(text as Record<string, string>);
+  return values.every((value) => isHandoffMessage(value.trim()))
+    ? undefined
+    : 'must be plain text with no control character but a line feed';
+}
+
+/**
+ * What is wrong with a `handoff.unavailable.link` (ADR-0056), or undefined: the field at fault, if
+ * any, and why.
+ */
+export function handoffLinkProblem(
+  link: unknown,
+): { readonly field?: 'url' | 'label'; readonly message: string } | undefined {
+  if (typeof link !== 'object' || link === null || Array.isArray(link)) {
+    return { message: 'must be { url, label } or a function' };
+  }
+  const extra = Object.keys(link).find((key) => key !== 'url' && key !== 'label');
+  if (extra !== undefined) return { message: `has an unknown key "${extra}"` };
+  const { url, label } = link as Record<string, unknown>;
+  if (!isHandoffLinkUrl(url)) {
+    return {
+      field: 'url',
+      message: `must be an https:, mailto: or tel: URL of at most ${MAX_HANDOFF_LINK_URL} characters, with no whitespace and no user name or password, and an https: URL needs a host`,
+    };
+  }
+  const problem = formTextProblem(label, MAX_HANDOFF_LINK_LABEL);
+  if (problem !== undefined) return { field: 'label', message: problem };
+  const values =
+    typeof label === 'string' ? [label] : Object.values(label as Record<string, string>);
+  return values.every((value) => isHandoffLinkLabel(value.trim()))
+    ? undefined
+    : { field: 'label', message: 'must be plain text on one line' };
+}
+
+/** What `defineBot` refuses in `handoff.unavailable`, each with the option's path. */
+function unavailableIssues(
+  handoff: {
+    readonly available?: unknown;
+    readonly form?: unknown;
+    readonly live?: unknown;
+    readonly unavailable?: Readonly<Record<string, unknown>> | undefined;
+  },
+  forms: readonly Form[],
+): { path: (string | number)[]; message: string }[] {
+  const options = handoff.unavailable ?? {};
+  const path = ['handoff', 'unavailable'];
+  const issues: { path: (string | number)[]; message: string }[] = [];
+  if (handoff.available === undefined) {
+    issues.push({ path, message: 'needs handoff.available, which says whether anyone is there' });
+  }
+  const { hide, form, message, link, afterMissed } = options;
+  if (hide !== undefined && typeof hide !== 'boolean' && hide !== 'button') {
+    issues.push({ path: [...path, 'hide'], message: "must be true, false or 'button'" });
+  }
+  if (
+    form !== undefined &&
+    form !== false &&
+    (typeof form !== 'string' || !forms.some((each) => each.name === form))
+  ) {
+    issues.push({
+      path: [...path, 'form'],
+      message: `must name a form in forms, or be false, got ${JSON.stringify(form)}`,
+    });
+  }
+  const messageProblem =
+    message === undefined || typeof message === 'function'
+      ? undefined
+      : handoffMessageProblem(message);
+  if (messageProblem !== undefined) {
+    issues.push({ path: [...path, 'message'], message: messageProblem });
+  }
+  const linkProblem =
+    link === undefined || typeof link === 'function' ? undefined : handoffLinkProblem(link);
+  if (linkProblem !== undefined) {
+    issues.push({
+      path: [...path, 'link', ...(linkProblem.field ? [linkProblem.field] : [])],
+      message: linkProblem.message,
+    });
+  }
+  const missedPath = [...path, 'afterMissed'];
+  if (afterMissed !== undefined && typeof afterMissed !== 'boolean') {
+    issues.push({ path: missedPath, message: 'must be true or false' });
+  } else if (afterMissed === true) {
+    if (handoff.live === undefined || handoff.live === false) {
+      issues.push({
+        path: missedPath,
+        message: 'needs handoff.live: only a live chat can be missed',
+      });
+    }
+    const messageForm = form === undefined ? handoff.form !== undefined : form !== false;
+    if (!messageForm && message === undefined && link === undefined) {
+      issues.push({
+        path: missedPath,
+        message: 'has nothing to offer: set unavailable.form, message or link',
+      });
+    }
+  }
+  return issues;
+}
+
 function resolveHandoff(definition: BotDefinition): ResolvedHandoff | undefined {
   const { handoff } = definition;
   if (handoff === undefined || handoff === false) return undefined;
   const options: HandoffConfig = handoff === true ? {} : handoff;
+  const forms = definition.forms ?? [];
+  const form = forms.find((each) => each.name === options.form);
   return Object.freeze({
     model: options.model ?? true,
     button: options.button ?? true,
-    form: (definition.forms ?? []).find((form) => form.name === options.form),
+    form,
     available: options.available,
     content: options.content ?? 'none',
     limits: Object.freeze({ ...DEFAULT_HANDOFF_LIMITS, ...options.limits }),
     live: resolveLive(options.live),
+    unavailable: resolveUnavailable(options.unavailable, forms, form),
+  });
+}
+
+function resolveUnavailable(
+  unavailable: HandoffUnavailable | undefined,
+  forms: readonly Form[],
+  handoffForm: Form | undefined,
+): ResolvedUnavailable | undefined {
+  if (!unavailable) return undefined;
+  const { message, link } = unavailable;
+  const form =
+    unavailable.form === undefined
+      ? (handoffForm ?? false)
+      : unavailable.form === false
+        ? false
+        : (forms.find((each) => each.name === unavailable.form) ?? false);
+  return Object.freeze({
+    hide: unavailable.hide ?? false,
+    form,
+    message:
+      message === undefined || typeof message === 'function' ? message : normalizeFormText(message),
+    link:
+      link === undefined || typeof link === 'function'
+        ? link
+        : Object.freeze({ url: link.url, label: normalizeFormText(link.label) }),
+    afterMissed: unavailable.afterMissed ?? false,
   });
 }
 
@@ -1097,6 +1499,31 @@ function resolveLive(live: HandoffConfig['live']): ResolvedLiveChat | undefined 
     idleMinutes: options.idleMinutes ?? 30,
     names: options.names ?? false,
     limits: Object.freeze({ ...DEFAULT_LIVE_LIMITS, ...options.limits }),
+    wholeConversation: resolveWholeConversation(options.wholeConversation),
+    ...(options.answerIn === 'channel' || options.answerIn === 'console'
+      ? { answerIn: options.answerIn }
+      : {}),
+    join: resolveJoin(options.join),
+  });
+}
+
+function resolveJoin(join: LiveChatConfig['join']): ResolvedLiveChat['join'] {
+  if (join === undefined || join === false) return undefined;
+  const options: LiveJoin = join === true ? {} : join;
+  return Object.freeze({
+    checkSeconds: options.checkSeconds ?? 15,
+    notice: options.notice ?? true,
+  });
+}
+
+function resolveWholeConversation(
+  whole: LiveChatConfig['wholeConversation'],
+): ResolvedLiveChat['wholeConversation'] {
+  if (whole === undefined || whole === false) return undefined;
+  const options: LiveWholeConversation = whole === true ? {} : whole;
+  return Object.freeze({
+    maxMessages: options.maxMessages ?? 200,
+    maxCharacters: options.maxCharacters ?? 100_000,
   });
 }
 
@@ -1256,6 +1683,7 @@ export function createBot(definition: BotDefinition): Bot {
         ...definition.limits?.remoteCalls,
       }),
     }),
+    ownOutputLimit: definition.limits?.maxOutputTokens !== undefined,
     tools: Object.freeze([...(definition.tools ?? [])]),
     pageContext: definition.pageContext ?? false,
     knowledge: resolveKnowledge(definition.knowledge),
@@ -1308,6 +1736,7 @@ export function createBot(definition: BotDefinition): Bot {
       css: widget.css ?? '',
       theme,
       looks: Object.freeze(looks),
+      times: Object.freeze(resolveTimes(widget.times, 'widget.times', 'live')),
     }),
     transparency: Object.freeze({
       marking: definition.transparency?.marking ?? true,

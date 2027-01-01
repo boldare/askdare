@@ -5,19 +5,22 @@ import type { AdminDashboard, AdminRole } from '../admin/dashboard';
 import { memoryAdminStore } from '../admin/memory';
 import type { AdminStore } from '../admin/port';
 import { type Bot, createBot } from '../bot/define-bot';
+import { liveStateNote, personItems, visitorItems } from '../conversations/handoff-notes';
 import { memoryConversations } from '../conversations/memory';
-import type { ConversationStore } from '../conversations/port';
+import type { ConversationStore, StoredItem } from '../conversations/port';
 import { defineForm } from '../forms/define-form';
 import type { ChatLeadReport } from '../forms/lead-report';
 import type { ModelGateway, TurnRequest } from '../gateway';
 import type { ChatHandoffReport } from '../handoff/report';
-import { createLimits } from '../limits/limits';
+import { createLimits, type Limits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
 import type { ProtocolEvent } from '../protocol/events';
 import { decodeEvent, SseParser } from '../protocol/sse';
 import { createIdentityVerifier } from '../security/identity';
 import { createTokenService, type TokenService } from '../security/tokens';
+import { resolveTimes } from '../times/options';
 import { defineTool } from '../tools/define-tool';
+import { HANDOFF, handoffOutput } from '../tools/handoff';
 import {
   type AdminHandlerConfig,
   CONSOLE_HEADERS,
@@ -143,6 +146,8 @@ function setup(
     /** Bots besides `support` and `docs`. */
     bots?: readonly Bot[];
     eval?: HandlerConfig['eval'];
+    gateway?: ModelGateway;
+    limits?: Limits;
   } = {},
 ): Setup {
   script = async () => {};
@@ -177,16 +182,19 @@ function setup(
           ...options.admin,
         };
   const handler = createRequestHandler({
+    openaiFiles: () => gateway,
     bots: [bot, knowledgeBot, ...(options.bots ?? [])],
     basePath: '/api/chat',
     assets,
-    gateway: () => gateway,
+    gateway: () => options.gateway ?? gateway,
     conversations,
     tokens: async () => tokens,
-    limits: createLimits({
-      store: memoryStore(),
-      ...(options.disabled ? { disabled: options.disabled } : {}),
-    }),
+    limits:
+      options.limits ??
+      createLimits({
+        store: memoryStore(),
+        ...(options.disabled ? { disabled: options.disabled } : {}),
+      }),
     clientIp: (request) => request.headers.get('x-test-ip') ?? 'test',
     onError,
     onUsage: (report) => {
@@ -252,6 +260,25 @@ const identityToken = (sub: string, { audience = 'askdare:admin', lifetime = 300
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
+
+/** Limits that record what each turn's first call may write. */
+function recordingLimits(): { readonly limits: Limits; readonly begun: (number | undefined)[] } {
+  const limits = createLimits({ store: memoryStore() });
+  const begun: (number | undefined)[] = [];
+  return {
+    limits: {
+      ...limits,
+      beginTurn: (target, keys) => {
+        begun.push(keys.maxOutputTokens);
+        return limits.beginTurn(target, keys);
+      },
+    },
+    begun,
+  };
+}
+
+/** A provider whose calls write 4,096 tokens when the bot sets no limit, as Claude's do. */
+const claudeLike: ModelGateway = { ...gateway, defaultMaxOutputTokens: 4_096 };
 
 // The admin store keys a turn by its conversation and start time in milliseconds, so two turns of
 // one conversation that start in the same millisecond count once. The mocked gateway is that fast.
@@ -566,6 +593,48 @@ describe('the admin console route', () => {
 });
 
 describe('the playground', () => {
+  it("holds the first call at what the bot's provider can write", async () => {
+    const { limits, begun } = recordingLimits();
+    const { handler } = setup({ gateway: claudeLike, limits });
+    const { token } = await signIn(handler);
+    await events(
+      await handler(post('/admin/api/message', { botId: 'support', text: 'Hi' }, bearer(token))),
+    );
+    expect(begun).toEqual([4_096]);
+  });
+
+  it('holds each later call at what the turn asks for', async () => {
+    const limits = createLimits({ store: memoryStore() });
+    const extended: (number | undefined)[] = [];
+    const { handler } = setup({
+      gateway: {
+        ...gateway,
+        runTurn: async (request) => {
+          await request.reserveCall?.(1_536);
+          return gateway.runTurn(request);
+        },
+      },
+      limits: {
+        ...limits,
+        beginTurn: async (target, keys) => {
+          const reservation = await limits.beginTurn(target, keys);
+          return {
+            ...reservation,
+            extend: (tokens) => {
+              extended.push(tokens);
+              return reservation.extend(tokens);
+            },
+          };
+        },
+      },
+    });
+    const { token } = await signIn(handler);
+    await events(
+      await handler(post('/admin/api/message', { botId: 'support', text: 'Hi' }, bearer(token))),
+    );
+    expect(extended).toEqual([1_536]);
+  });
+
   it('runs real turns marked console, owned by the admin, with sealed references', async () => {
     const { handler, store, conversations, usage, settled } = setup();
     const { token } = await signIn(handler);
@@ -1292,6 +1361,25 @@ describe('roles and a bot scope (ADR-0034)', () => {
     expect(secret).toMatchObject({ role: 'owner', scoped: false });
   });
 
+  it('says where and how messages show times, all of them by default (ADR-0058)', async () => {
+    const timesOf = async (handler: RequestHandler): Promise<unknown> =>
+      (
+        (await (
+          await handler(post('/admin/api/session', { secret: ADMIN_SECRET }))
+        ).json()) as Record<string, unknown>
+      )['times'];
+    expect(await timesOf(setup().handler)).toEqual({
+      show: 'all',
+      messages: 'group',
+      days: true,
+      groupMinutes: 5,
+      clock: 'auto',
+    });
+    const set = { show: 'live', messages: 'hover', days: false, groupMinutes: 10, clock: '24h' };
+    const times = resolveTimes(set, 'admin.console.times', 'all');
+    expect(await timesOf(setup({ console: { times } }).handler)).toEqual(set);
+  });
+
   it('keeps the 0.7 allow list working, as developers', async () => {
     const { handler } = setup({ console: { allow: ['owner-1'], dashboard } });
     const user = await signInAs(handler, 'owner-1');
@@ -1874,6 +1962,20 @@ describe('the Tests view and drafts from 👎 (0.8-q4)', () => {
     expect(turns.at(-1)?.context.locale).toBe('pl');
   });
 
+  it("holds a run's first call at what the bot's provider can write", async () => {
+    const { limits, begun } = recordingLimits();
+    const { handler } = setup({
+      console: { allow: ALLOW },
+      eval: evalOptions,
+      gateway: claudeLike,
+      limits,
+    });
+    const token = await signInAs(handler, 'developer');
+    const response = await runCase(handler, token, { bot: 'support', index: 0, id: 'greets' });
+    expect(response.status).toBe(200);
+    expect(begun).toEqual([4_096]);
+  });
+
   it('runs a case against the prompt version the page picks (ADR-0039, 0.8-v4)', async () => {
     const versioned = createBot({
       id: 'versioned',
@@ -2081,5 +2183,149 @@ describe('the Tests view and drafts from 👎 (0.8-q4)', () => {
     expect(review.messages.find((message) => message['role'] === 'assistant')).toMatchObject({
       rated: 'down',
     });
+  });
+});
+
+describe("a live chat's messages in a review (ADR-0055, decision 3)", () => {
+  const helpdesk = createBot({
+    id: 'helpdesk',
+    model: 'test-model',
+    instructions: 'Help.',
+    handoff: { content: 'transcript' },
+  });
+  const AT = Date.now() - 60_000;
+  const TARGET = 'console:0123456789abcdef0123456789abcdef';
+  const say = (id: string, role: 'user' | 'assistant', text: string): StoredItem => ({
+    id,
+    type: 'message',
+    role,
+    parts: [{ type: 'text', text }],
+  });
+
+  /** A conversation whose visitor asked for a person, talked to one, then to the bot again. */
+  async function liveConversation(conversations: ConversationStore): Promise<string> {
+    const id = await conversations.create({ botId: 'helpdesk', owner: 'visitor:v1' });
+    await conversations.append(id, [
+      say('itm_u1', 'user', 'I want a person'),
+      {
+        id: 'itm_c1',
+        type: 'call',
+        callId: 'call_h',
+        name: HANDOFF,
+        arguments: JSON.stringify({ reason: 'visitor_asked' }),
+      },
+      { id: 'itm_o1', type: 'call_output', callId: 'call_h', output: handoffOutput('waiting') },
+      say('itm_a1', 'assistant', 'Someone will join.'),
+      liveStateNote('waiting', AT, TARGET),
+      ...visitorItems('Written to the team', AT + 1_000),
+      liveStateNote('live', AT + 2_000, TARGET),
+      ...personItems('Hello, how can I help?', AT + 2_000, 'Anna'),
+      ...visitorItems('Thanks!', AT + 3_000),
+      liveStateNote('ended', AT + 4_000, TARGET),
+      say('itm_u2', 'user', 'Back to the bot'),
+      say('itm_a2', 'assistant', 'An answer.'),
+    ]);
+    return id;
+  }
+
+  async function review(handler: RequestHandler, id: string) {
+    const { token } = await signIn(handler);
+    const session = await tokens.verifyAdmin(token ?? '');
+    const reference = await tokens.sealAdminReference(id, session.session, session.expiresAt);
+    const response = await handler(
+      post('/admin/api/conversation', { conversation: reference }, bearer(token)),
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()) as {
+      transcript?: Record<string, unknown>[];
+      messages?: Record<string, unknown>[];
+    };
+  }
+
+  it("puts the visitor's messages to the team and the team's replies after the recorded answer", async () => {
+    const { handler, store, conversations } = setup({ bots: [helpdesk], transcripts: true });
+    const id = await liveConversation(conversations);
+    for (const [index, [itemId, input, answer]] of [
+      ['itm_a1', 'I want a person', 'Someone will join.'],
+      ['itm_a2', 'Back to the bot', 'An answer.'],
+    ].entries()) {
+      await store.recordTranscript({
+        bot: 'helpdesk',
+        conversationId: id,
+        visitor: 'v_1',
+        at: AT + index * 10_000,
+        source: 'chat',
+        version: 'default',
+        itemId,
+        input: input ?? '',
+        attachments: 0,
+        answer,
+        citations: [],
+        reason: 'completed',
+      });
+    }
+    const { transcript = [] } = await review(handler, id);
+    expect(transcript.map((turn) => turn['live'])).toEqual([
+      [
+        { author: 'visitor', text: 'Written to the team', at: expect.any(Number) },
+        {
+          author: 'person',
+          text: 'Hello, how can I help?',
+          name: 'Anna',
+          at: expect.any(Number),
+        },
+        { author: 'visitor', text: 'Thanks!', at: expect.any(Number) },
+      ],
+      undefined,
+    ]);
+    expect(transcript.some((turn) => 'people' in turn)).toBe(false);
+  });
+
+  it('marks them without records, beside the other markers', async () => {
+    const { handler, conversations } = setup({ bots: [helpdesk] });
+    const id = await liveConversation(conversations);
+    const { messages = [] } = await review(handler, id);
+    expect(messages.map(({ role, text, author }) => ({ role, text, author }))).toEqual([
+      { role: 'user', text: 'I want a person', author: undefined },
+      { role: 'assistant', text: 'Someone will join.', author: undefined },
+      { role: 'user', text: 'Written to the team', author: 'visitor' },
+      { role: 'assistant', text: 'Hello, how can I help?', author: 'person' },
+      { role: 'user', text: 'Thanks!', author: 'visitor' },
+      { role: 'user', text: 'Back to the bot', author: undefined },
+      { role: 'assistant', text: 'An answer.', author: undefined },
+    ]);
+    expect(messages[1]).toMatchObject({ handoff: 'ended' });
+    expect(JSON.stringify(messages)).not.toContain('reason');
+  });
+
+  it('sends the time the store wrote each message, in both reviews (ADR-0058)', async () => {
+    const STORED = AT - 3_600_000;
+    const recorded = setup({ bots: [helpdesk], transcripts: true });
+    const plain = setup({ bots: [helpdesk] });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(STORED);
+    const recordedId = await liveConversation(recorded.conversations);
+    const id = await liveConversation(plain.conversations);
+    clock.mockRestore();
+    const { messages = [] } = await review(plain.handler, id);
+    expect(messages.map((message) => message['at'])).toEqual(messages.map(() => STORED));
+    await recorded.store.recordTranscript({
+      bot: 'helpdesk',
+      conversationId: recordedId,
+      visitor: 'v_1',
+      at: AT,
+      source: 'chat',
+      version: 'default',
+      itemId: 'itm_a1',
+      input: 'I want a person',
+      attachments: 0,
+      answer: 'Someone will join.',
+      citations: [],
+      reason: 'completed',
+    });
+    const { transcript = [] } = await review(recorded.handler, recordedId);
+    // The record keeps its own time, and each live entry has its message's.
+    expect(transcript[0]?.['at']).toBe(AT);
+    const live = (transcript[0]?.['live'] ?? []) as { readonly at?: number }[];
+    expect(live.map((entry) => entry.at)).toEqual([STORED, STORED, STORED]);
   });
 });

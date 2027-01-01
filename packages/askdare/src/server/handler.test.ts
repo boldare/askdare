@@ -1,7 +1,7 @@
 import { SignJWT } from 'jose';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { createBot } from '../bot/define-bot';
+import { type Bot, type BotDefinition, createBot } from '../bot/define-bot';
 import { newItemId, visitorItem } from '../conversations/items';
 import { memoryConversations } from '../conversations/memory';
 import { ownerOf } from '../conversations/owner';
@@ -10,6 +10,7 @@ import type { HistoryReader } from '../conversations/provider-history';
 import { type FakeConversations, fakeConversations } from '../conversations/testing/fake-store';
 import { longConversation } from '../conversations/testing/long-conversation';
 import { AskdareError, TurnAbortedError } from '../errors';
+import { defineForm } from '../forms/define-form';
 import type {
   DiagnoseRequest,
   ModelGateway,
@@ -18,7 +19,7 @@ import type {
   TurnRequest,
 } from '../gateway';
 import type { HandoffTransport } from '../handoff/report';
-import { createLimits } from '../limits/limits';
+import { createLimits, type Limits } from '../limits/limits';
 import { memoryStore } from '../limits/store';
 import { type DoctorReport, doctorReportSchema } from '../protocol/doctor';
 import type { ProtocolEvent } from '../protocol/events';
@@ -202,6 +203,7 @@ beforeAll(async () => {
     },
   };
   handler = createRequestHandler({
+    openaiFiles: () => gateway,
     bots: [bot, filesBot, docsBot, voiceBot, tightVoiceBot, multilingualBot, secretiveBot],
     basePath: '/api/chat',
     assets,
@@ -262,6 +264,7 @@ describe('static routes', () => {
 
   it('makes browsers revalidate the loader in development', async () => {
     const development = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,
@@ -331,6 +334,7 @@ describe('static routes', () => {
   describe("a bot's own page in the iframe (ADR-0018)", () => {
     const framed = (gallery = false) =>
       createRequestHandler({
+        openaiFiles: () => gateway,
         bots: [
           createBot({ id: 'own', model: 'm', instructions: 'x', embedPath: '/askdare/own' }),
           createBot({
@@ -382,6 +386,7 @@ describe('static routes', () => {
       for (const embedPath of ['/api/chat', '/api/chat/embed/own']) {
         expect(() =>
           createRequestHandler({
+            openaiFiles: () => gateway,
             bots: [createBot({ id: 'own', model: 'm', instructions: 'x', embedPath })],
             basePath: '/api/chat',
             assets,
@@ -478,6 +483,7 @@ describe('GET /config/<bot>', () => {
   let configHandler: RequestHandler;
   beforeAll(() => {
     configHandler = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [texts, fixed],
       basePath: '/api/chat',
       assets,
@@ -844,6 +850,7 @@ describe('doctor: tool checks', () => {
       tools: [tool('crm__a'), tool('crm__b')],
     });
     const own = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [toolBot],
       basePath: '/api/chat',
       assets,
@@ -873,6 +880,7 @@ describe('doctor: tool checks', () => {
 describe('doctor: the handoff transport', () => {
   const reportWith = async (onHandoff: HandoffTransport) => {
     const own = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [
         createBot({ id: 'first', model: 'test-model', instructions: 'x', handoff: true }),
         createBot({ id: 'second', model: 'test-model', instructions: 'x', handoff: true }),
@@ -943,6 +951,7 @@ describe('doctor: the handoff transport', () => {
 describe('doctor: the turn log', () => {
   const run = async (resume: TurnEventLog, development = false) => {
     const own = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,
@@ -1005,6 +1014,7 @@ describe('locale', () => {
 describe('limits', () => {
   it('answers 429 with Retry-After when a visitor sends too fast', async () => {
     const limited = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [
         createBot({
           id: 'support',
@@ -1037,6 +1047,7 @@ describe('limits', () => {
   it('reserves no tokens when OpenAI is not set up', async () => {
     const store = memoryStore();
     const unconfigured = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,
@@ -1061,6 +1072,7 @@ describe('limits', () => {
 
   it('answers 503 when the kill switch is on', async () => {
     const disabled = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,
@@ -1081,6 +1093,95 @@ describe('limits', () => {
       }),
     );
     expect(doctor.status).toBe(503);
+  });
+});
+
+describe('what a turn reserves for its model calls (ADR-0047, decisions 4 and 5)', () => {
+  /** A gateway whose turn asks for one more call that may write `next` tokens. */
+  const gatewayWith = (defaultMaxOutputTokens: number | undefined, next = 2_048): ModelGateway => ({
+    ...gateway,
+    ...(defaultMaxOutputTokens === undefined ? {} : { defaultMaxOutputTokens }),
+    runTurn: async (request) => {
+      await request.reserveCall?.(next);
+      return gateway.runTurn(request);
+    },
+  });
+
+  /** A handler whose limits record what each turn reserves. */
+  const reserving = (bots: readonly Bot[], gatewayOf: (bot: Bot) => ModelGateway) => {
+    const limits = createLimits({ store: memoryStore() });
+    const begun: { readonly bot: string; readonly maxOutputTokens: number | undefined }[] = [];
+    const extended: (number | undefined)[] = [];
+    const recorded: Limits = {
+      ...limits,
+      async beginTurn(target, keys) {
+        begun.push({ bot: target.id, maxOutputTokens: keys.maxOutputTokens });
+        const reservation = await limits.beginTurn(target, keys);
+        return {
+          ...reservation,
+          extend: (tokens) => {
+            extended.push(tokens);
+            return reservation.extend(tokens);
+          },
+        };
+      },
+    };
+    const own = createRequestHandler({
+      openaiFiles: () => gateway,
+      bots,
+      basePath: '/api/chat',
+      assets,
+      conversations,
+      gateway: gatewayOf,
+      tokens: async () => tokens,
+      limits: recorded,
+      clientIp: () => 'ip',
+      onError: () => {},
+    });
+    const send = async (botId: string, visitor: string) => {
+      const access = (await tokens.issueAccess(botId, `v_${visitor.repeat(16)}`)).token;
+      const response = await own(
+        post('/messages', { botId, text: 'Hi' }, { authorization: `Bearer ${access}` }),
+      );
+      expect(response.status).toBe(200);
+      await response.text();
+    };
+    return { send, begun, extended };
+  };
+
+  const plain = (id: string, limits: BotDefinition['limits'] = {}): Bot =>
+    createBot({ id, model: 'm', instructions: 'x', limits });
+
+  it.each<[string, BotDefinition['limits'], number | undefined, number]>([
+    ["the provider's default", {}, 4_096, 4_096],
+    ['limits.maxOutputTokens when the first step is the last', { maxSteps: 1 }, 4_096, 1_024],
+    ["the bot's own limit", { maxOutputTokens: 700 }, 4_096, 700],
+    ['limits.maxOutputTokens on a gateway without a default', {}, undefined, 1_024],
+  ])('holds the first call at %s', async (_, limits, tokens, expected) => {
+    const support = plain('support', limits);
+    const { send, begun } = reserving([support], () => gatewayWith(tokens));
+    await send('support', 'b1');
+    expect(begun).toEqual([{ bot: 'support', maxOutputTokens: expected }]);
+  });
+
+  it('holds each later call at what the turn asks for', async () => {
+    const { send, extended } = reserving([plain('support')], () => gatewayWith(4_096, 1_536));
+    await send('support', 'b2');
+    expect(extended).toEqual([1_536]);
+  });
+
+  it("holds each bot's call at its own provider's default", async () => {
+    const claude = gatewayWith(4_096);
+    const other = gatewayWith(2_000);
+    const { send, begun } = reserving([plain('first'), plain('second')], (target) =>
+      target.id === 'first' ? claude : other,
+    );
+    await send('first', 'b3');
+    await send('second', 'b4');
+    expect(begun).toEqual([
+      { bot: 'first', maxOutputTokens: 4_096 },
+      { bot: 'second', maxOutputTokens: 2_000 },
+    ]);
   });
 });
 
@@ -1246,6 +1347,7 @@ describe('conversation history and deletion', () => {
       const onError = vi.fn();
       const visitor = new AbortController();
       const failing = createRequestHandler({
+        openaiFiles: () => gateway,
         bots: [bot],
         basePath: '/api/chat',
         assets,
@@ -1297,6 +1399,7 @@ describe('conversation history and deletion', () => {
       ],
     });
     const withReplies = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [booking],
       basePath: '/api/chat',
       assets,
@@ -1341,6 +1444,7 @@ describe('conversation history and deletion', () => {
     const readers: unknown[] = [];
     const handler = (ui: boolean) =>
       createRequestHandler({
+        openaiFiles: () => gateway,
         bots: [
           createBot({ id: 'support', model: 'test-model', instructions: 'x', tools: [tool(ui)] }),
         ],
@@ -1403,6 +1507,7 @@ describe('conversation history and deletion', () => {
     });
     const readers: (RepliesReader | undefined)[] = [];
     const withBoth = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [both],
       basePath: '/api/chat',
       assets,
@@ -1560,6 +1665,7 @@ describe('feedback', () => {
 
   beforeAll(() => {
     rated = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot, quietBot],
       basePath: '/api/chat',
       assets,
@@ -1947,6 +2053,7 @@ describe('an item store (stateless turns)', () => {
 
   beforeAll(() => {
     items = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,
@@ -2039,6 +2146,7 @@ describe('an item store (stateless turns)', () => {
           : { action: 'allow' },
     });
     const guarded = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [guardedBot],
       basePath: '/api/chat',
       assets,
@@ -2103,6 +2211,7 @@ describe('history pages (ADR-0024, decision 7)', () => {
 
   beforeAll(() => {
     paged = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,
@@ -2147,8 +2256,9 @@ describe('history pages (ADR-0024, decision 7)', () => {
     const ids = pages.toReversed().flatMap((page) => page.messages.map((message) => message.id));
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.filter((id) => id.startsWith('itm_u'))).toHaveLength(41);
-    // Opaque: no store cursor or item ID shows through.
-    expect(pages[0]?.before).not.toMatch(/itm_|^\d+$/);
+    // Opaque: a sealed token (no key part, so two dots), never the store's cursor or an item ID.
+    // Its random text can hold any four letters, `itm_` too, so only its shape is checked.
+    expect(pages[0]?.before).toMatch(/^[\w-]+\.\.[\w-]+\.[\w-]+\.[\w-]+$/);
   });
 
   it("refuses a cursor from another conversation, even the same visitor's", async () => {
@@ -2166,5 +2276,89 @@ describe('history pages (ADR-0024, decision 7)', () => {
     for (const before of ['100', 'itm_u20', 'eyJhbGciOiJkaXIifQ..x.y.z']) {
       expect((await read(resumeToken, before)).status).toBe(400);
     }
+  });
+});
+
+describe('doctor: the form for a message while nobody is available (ADR-0056)', () => {
+  const contact = defineForm({
+    name: 'contact',
+    model: false,
+    title: 'Contact',
+    fields: [{ name: 'email', type: 'email', label: 'Email', required: true }],
+  });
+  const note = defineForm({
+    name: 'note',
+    model: false,
+    title: 'Leave a message',
+    fields: [
+      { name: 'email', type: 'email', label: 'Email' },
+      { name: 'message', type: 'textarea', label: 'Message', required: true },
+    ],
+  });
+  const phone = defineForm({
+    name: 'phone',
+    model: false,
+    title: 'Call me back',
+    fields: [{ name: 'phone', type: 'phone', label: 'Phone', required: true }],
+  });
+  const checksOf = async (handoff: Exclude<BotDefinition['handoff'], boolean | undefined>) => {
+    const own = createRequestHandler({
+      openaiFiles: () => gateway,
+      bots: [
+        createBot({
+          id: 'support',
+          model: 'test-model',
+          instructions: 'x',
+          handoff: { form: 'contact', available: () => false, ...handoff },
+          forms: [contact, note, phone],
+        }),
+      ],
+      basePath: '/api/chat',
+      assets,
+      gateway: () => gateway,
+      conversations,
+      tokens: async () => tokens,
+      limits: createLimits({ store: memoryStore() }),
+      clientIp: () => 'test',
+      onError: () => {},
+      identity: () => identityVerifier,
+      onHandoff: async () => {},
+      onLead: async () => {},
+    });
+    const response = await own(
+      new Request(`${BASE}/doctor`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${(await tokens.issueDoctor()).token}` },
+      }),
+    );
+    return doctorReportSchema.parse(await response.json()).bots[0]?.checks ?? [];
+  };
+  const TITLE =
+    'The form "note" that takes a message while nobody is available has no required email or phone field, so nobody could answer the message.';
+
+  it('warns when the form has no required email or phone field, with a fix', async () => {
+    expect(await checksOf({ unavailable: { form: 'note' } })).toContainEqual({
+      status: 'warn',
+      title: TITLE,
+      fix: expect.stringContaining('required: true'),
+    });
+  });
+
+  it('stays quiet with form: false, a form that can be answered, or without the option', async () => {
+    for (const handoff of [
+      { unavailable: { form: false as const } },
+      { unavailable: { form: 'phone' } },
+      { unavailable: {} },
+      {},
+    ]) {
+      const checks = await checksOf(handoff);
+      expect(
+        checks.filter((check) => check.status === 'warn'),
+        JSON.stringify(handoff),
+      ).toEqual([]);
+    }
+    // Without the option, even a form nobody could answer gets no warning.
+    const plain = await checksOf({ form: 'note' });
+    expect(plain.some((check) => check.title.includes('nobody could answer'))).toBe(false);
   });
 });

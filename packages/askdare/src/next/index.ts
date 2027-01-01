@@ -7,11 +7,19 @@ export type {
   ChatWidget,
   EmbedChatConfig,
 } from '../chat/config';
+export type { ImportOnReturnOptions } from '../conversations/import-on-return';
+export { importOnReturn } from '../conversations/import-on-return';
 export type { EvalCase, EvalExpect, EvalFile } from '../eval/format';
 export type { ChatLeadReport } from '../forms/lead-report';
 export type { EmailHandoffOptions, HandoffEmail } from '../handoff/email';
 export { emailHandoff } from '../handoff/email';
-export type { LiveChannel, LiveEndReason, LiveEvent } from '../handoff/live';
+export type {
+  LiveChannel,
+  LiveEarlierConversation,
+  LiveEarlierMessage,
+  LiveEndReason,
+  LiveEvent,
+} from '../handoff/live';
 export type {
   ChatHandoffMessage,
   ChatHandoffReport,
@@ -21,15 +29,23 @@ export type {
 export type { WebhookHandoffOptions } from '../handoff/webhook';
 export { webhookHandoff } from '../handoff/webhook';
 export type { TrustProxy } from '../limits/client-ip';
+export type { ModelProvider } from '../model/model-provider';
 export type { OpenAIConversationsOptions } from '../openai/conversations';
 export { openaiConversations } from '../openai/conversations';
-export type { ModelProvider } from '../openai/profiles/model-provider';
+export type { OpenAIProviderOptions } from '../openai/openai-provider';
+export { openai } from '../openai/openai-provider';
 export type {
   OpenRouterModel,
   OpenRouterOptions,
   OpenRouterRouting,
 } from '../openai/profiles/open-router';
 export { openRouter } from '../openai/profiles/open-router';
+export type {
+  ChatConsoleAction,
+  ChatConsoleLiveSetting,
+  ChatHandlerAdminConsoleLiveOptions,
+  ChatHandlerAdminConsoleLiveSettingsOptions,
+} from '../server/console-live';
 export type { EvalOptions } from '../server/eval';
 export type { ChatFeedbackReport } from '../server/feedback-report';
 export type {
@@ -42,15 +58,18 @@ export type {
   ChatToolCallReport,
   ChatUsageReport,
 } from '../server/usage-report';
+export type { MessageTimes } from '../times/options';
 export type {
   ChatErrorReport,
   ChatHandlerAdminConsoleOptions,
   ChatHandlerAdminOptions,
   ChatHandlerAdminUser,
+  ChatHandlerFallback,
   ChatHandlerFilesOptions,
   ChatHandlerLimitsOptions,
   ChatHandlerOptions,
   ChatHandlerResumeOptions,
+  ChatHandlerServicesOptions,
   ChatHandlers,
   ChatSweepOptions,
   ChatSweepResult,

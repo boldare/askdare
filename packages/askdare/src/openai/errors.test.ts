@@ -5,9 +5,15 @@ import {
   APIUserAbortError,
   NotFoundError,
 } from 'openai';
+import type { ResponseStreamEvent } from 'openai/resources/responses/responses';
 import { describe, expect, it } from 'vitest';
 import { AskdareError, loggableMessage, TurnAbortedError } from '../errors';
-import { fromOpenAIError, missingFileError } from './errors';
+import { CitationRegistry } from '../turn/citation-registry';
+import { fromOpenAIError, isTemporary, missingFileError } from './errors';
+import { resolveProvider } from './profiles/model-provider';
+import { openRouter } from './profiles/open-router';
+import type { ProviderProfile } from './profiles/profile';
+import { ResponseStreamMapper } from './stream-mapper';
 
 const apiError = (status: number, body: object, headers: Record<string, string> = {}): APIError =>
   APIError.generate(status, { error: body }, undefined, new Headers(headers));
@@ -21,6 +27,15 @@ const causeOf = (error: Error): Error & Record<string, unknown> =>
   (error as Error & { cause: Error & Record<string, unknown> }).cause;
 
 describe('fromOpenAIError', () => {
+  it('explains a redirect, which only a client of openai() answers with', () => {
+    const error = asAskdare(
+      fromOpenAIError(APIError.generate(307, undefined, undefined, new Headers()), false),
+    );
+    expect(error.code).toBe('bot_unavailable');
+    expect(causeOf(error)).toMatchObject({ status: 307 });
+    expect(causeOf(error)['advice']).toMatch(/redirect.*Check baseURL in openai\(\)/s);
+  });
+
   it('passes askdare errors and aborted turns through unchanged', () => {
     const own = new AskdareError('rate_limited');
     const aborted = new TurnAbortedError('gone');
@@ -200,6 +215,118 @@ describe('fromOpenAIError', () => {
   it('turns anything else into an internal error', () => {
     expect(asAskdare(fromOpenAIError(new Error('boom'), false)).code).toBe('internal_error');
     expect(asAskdare(fromOpenAIError('boom', false)).code).toBe('internal_error');
+  });
+});
+
+/** What the stream mapper throws for a failure inside the stream, as a turn's call does. */
+function streamed(event: object, profile?: ProviderProfile): unknown {
+  const args = ['msg_local', () => {}, new CitationRegistry(), undefined, undefined] as const;
+  const mapper = new ResponseStreamMapper(...args, profile);
+  try {
+    mapper.handle({ sequence_number: 3, ...event } as ResponseStreamEvent);
+  } catch (error) {
+    return error;
+  }
+  throw new Error('The mapper threw nothing.');
+}
+
+const failed = (code: string, profile?: ProviderProfile): unknown =>
+  streamed({ type: 'response.failed', response: { error: { code, message: 'Failed.' } } }, profile);
+
+const errorEvent = (code: string): unknown =>
+  streamed({ type: 'error', code, message: 'Failed.', param: null });
+
+/** A stream that ended without a terminal event. */
+function cutOff(profile?: ProviderProfile): unknown {
+  const args = ['msg_local', () => {}, new CitationRegistry(), undefined, undefined] as const;
+  try {
+    new ResponseStreamMapper(...args, profile).outcome();
+  } catch (error) {
+    return error;
+  }
+  throw new Error('The mapper threw nothing.');
+}
+
+describe('isTemporary (ADR-0047, decision 10)', () => {
+  it.each<[string, unknown]>([
+    ['a lost connection', new APIConnectionError({})],
+    ["the SDK's own timeout", new APIConnectionTimeoutError()],
+    ['408', apiError(408, { message: 'Request timeout.' })],
+    ['429', apiError(429, { message: 'Rate limit reached.', code: 'rate_limit_exceeded' })],
+    ['500', apiError(500, { message: 'Server error.' })],
+    ['503', apiError(503, { message: 'Overloaded.' })],
+    ['an in-stream server_error', failed('server_error')],
+    ['an in-stream rate_limit_exceeded', failed('rate_limit_exceeded')],
+    ['an error event with server_error', errorEvent('server_error')],
+  ])('is true on OpenAI for %s', (_, error) => {
+    expect(isTemporary(error)).toBe(true);
+  });
+
+  it.each<[string, unknown]>([
+    ['400', apiError(400, { message: 'Invalid value.', code: 'invalid_value' })],
+    ['401', apiError(401, { message: 'Incorrect API key.' })],
+    ['404', apiError(404, { message: 'The model does not exist.', code: 'model_not_found' })],
+    ['a 429 with insufficient_quota', apiError(429, { code: 'insufficient_quota' })],
+    ['a 429 with insufficient_quota as its type', apiError(429, { type: 'insufficient_quota' })],
+    ['a 500 with a billing code', apiError(500, { code: 'organization_spend_limit_exceeded' })],
+    ['an in-stream bio_policy', failed('bio_policy')],
+    ['an in-stream invalid_prompt', failed('invalid_prompt')],
+    ['an in-stream invalid_image', failed('invalid_image')],
+    ['an error event without a code', errorEvent('')],
+    ['a stream that ended without a terminal event', cutOff()],
+    ['the visitor leaving', new APIUserAbortError()],
+    ['an error of askdare’s own', new AskdareError('upstream_error')],
+    ['anything else', new Error('boom')],
+  ])('is false on OpenAI for %s', (_, error) => {
+    expect(isTemporary(error)).toBe(false);
+  });
+
+  const { profile } = resolveProvider(openRouter());
+  const routed = (status: number, body: object): APIError =>
+    apiError(status, { message: 'Failed.', ...body });
+
+  it.each<[string, unknown]>([
+    ['a lost connection', new APIConnectionError({})],
+    ["the SDK's own timeout", new APIConnectionTimeoutError()],
+    ['a 429', routed(429, { error_type: 'rate_limit_exceeded' })],
+    ['a 503 overload', routed(503, { error_type: 'provider_overloaded' })],
+    [
+      'an in-stream overload',
+      streamed(
+        { type: 'response.failed', response: { error: { message: 'Overloaded.' } } },
+        profile,
+      ),
+    ],
+  ])('is true on a profile for %s', (_, error) => {
+    expect(isTemporary(error, profile)).toBe(true);
+  });
+
+  it.each<[string, unknown]>([
+    ['a 402', routed(402, { message: 'Insufficient credits' })],
+    ['a 401', routed(401, { message: 'Missing Authentication header' })],
+    ['the type refusal', routed(400, { error_type: 'refusal' })],
+    ['the type content_policy_violation', routed(403, { error_type: 'content_policy_violation' })],
+    [
+      'an in-stream refusal',
+      streamed(
+        {
+          type: 'response.failed',
+          response: { error: { message: 'Declined.', error_type: 'refusal' } },
+        },
+        profile,
+      ),
+    ],
+    [
+      'routing that nothing meets',
+      routed(503, {
+        message: 'There is no available model provider that meets your routing requirements',
+      }),
+    ],
+    ['a guardrail’s block', routed(403, { message: 'Request blocked: prompt injection' })],
+    ['a stream that ended without a terminal event', cutOff(profile)],
+    ['the visitor leaving', new APIUserAbortError()],
+  ])('is false on a profile for %s', (_, error) => {
+    expect(isTemporary(error, profile)).toBe(false);
   });
 });
 

@@ -5,10 +5,14 @@ import type {
   LiveEvent,
 } from '@boldare/askdare/next';
 import { type CallContext, slackCall } from './api';
+import { Bounded } from './bounded';
+import { parseCredential, parseToken } from './credential';
+import { earlierPosts } from './earlier-posts';
+import { USER } from './member-id';
 import { INSTRUCTIONS, reportText } from './report-text';
 import { verifySlackSignature } from './signature';
 import { SlackChannelError } from './slack-error';
-import { fromSlack, visitorMessage } from './text';
+import { consoleMessage, fromSlack, visitorMessage } from './text';
 
 export interface SlackLiveChannelOptions {
   /** The app's bot token (`xoxb-…`), from your app's environment. */
@@ -36,7 +40,10 @@ export interface SlackLiveChannelOptions {
 
 /** How long the adapter's calls may take. Tests pass smaller values. */
 export interface SlackTimings {
-  /** `open`, `send` or `close`, a retry included, within core's ten seconds. */
+  /**
+   * `open`, `send`, `post` or `close`, a retry included, within core's ten seconds, and each
+   * earlier post.
+   */
   readonly budgetMs: number;
   /** One request. */
   readonly timeoutMs: number;
@@ -44,6 +51,11 @@ export interface SlackTimings {
   readonly minRetryMs: number;
   /** Everything `receive` asks Slack, so it answers within Slack's three seconds. */
   readonly receiveBudgetMs: number;
+  /**
+   * The least time between the starts of two earlier posts, and before the first: Slack takes
+   * about one message a second per channel.
+   */
+  readonly postIntervalMs: number;
 }
 
 const TIMINGS: SlackTimings = {
@@ -51,6 +63,7 @@ const TIMINGS: SlackTimings = {
   timeoutMs: 4000,
   minRetryMs: 500,
   receiveBudgetMs: 2200,
+  postIntervalMs: 1000,
 };
 
 const PREFIX = '[askdare] slackLiveChannel:';
@@ -71,7 +84,6 @@ const AVATAR_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.slack-edge\.com\/[\w\-
 /** A public or private channel's ID. */
 const CHANNEL = /^[CG][A-Z0-9]{6,20}$/;
 const TS = /^\d{1,12}\.\d{1,9}$/;
-const USER = /^[UW][A-Z0-9]{2,20}$/;
 const APP = /^A[A-Z0-9]{2,20}$/;
 const EVENT_ID = /^[A-Za-z0-9]{1,128}$/;
 const REFERENCE = /^[A-Za-z0-9_.-]{1,4096}$/;
@@ -80,7 +92,8 @@ const CHALLENGE = /^[\x21-\x7e]{1,512}$/;
 
 /**
  * What the person reads in the thread when the chat ends, by reason. A plain sentence, as the
- * add-on's other posts are: only the visitor's words come as a quote (`visitorMessage`).
+ * add-on's other sentences are: only words someone typed come as a quote under their label, the
+ * visitor's (`visitorMessage`) and the replies written in the admin console (`consoleMessage`).
  */
 export const CLOSING: Readonly<Record<LiveEndReason, string>> = {
   person:
@@ -93,6 +106,8 @@ export const CLOSING: Readonly<Record<LiveEndReason, string>> = {
 /** The answer to a file in a live chat's thread. */
 export const FILES_NOTICE =
   'Files don’t reach the visitor. Write your answer as text in this thread.';
+/** The thread's last word when the earlier messages stop on a failure or the deadline. */
+export const EARLIER_MISSING = 'Earlier messages are missing here: the rest couldn’t be posted.';
 
 /** The fields every post sends: plain text, nothing parsed, linked or unfurled. */
 const PLAIN = {
@@ -125,47 +140,12 @@ function requestRef(message: Json, appId: string): string | null {
   return text(payload?.['ref'], REFERENCE) ?? null;
 }
 
-function parseCredential(name: string, value: unknown): string {
-  if (typeof value !== 'string' || value === '' || /[\s\p{Zl}\p{Zp}]/u.test(value)) {
-    throw new TypeError(`${PREFIX} \`${name}\` must be a non-empty string with no spaces.`);
-  }
-  return value;
-}
-
-function parseToken(value: unknown): string {
-  const token = parseCredential('token', value);
-  // A user token would post as a person: its posts would come back as a person's replies.
-  if (!token.startsWith('xoxb-')) {
-    throw new TypeError(`${PREFIX} \`token\` takes the app's bot token, which starts with xoxb-.`);
-  }
-  return token;
-}
-
 function parseChannel(value: unknown): string | ((bot: string) => string) {
   if (typeof value === 'function') return value as (bot: string) => string;
   if (typeof value === 'string' && CHANNEL.test(value)) return value;
   throw new TypeError(
     `${PREFIX} \`channel\` takes a channel ID such as C0123456789 (not its name), or a function of the bot's ID.`,
   );
-}
-
-/** A small map that forgets its oldest entries past `MAX_CACHED`. */
-class Bounded<V> {
-  readonly #map = new Map<string, V>();
-  get(key: string): V | undefined {
-    return this.#map.get(key);
-  }
-  has(key: string): boolean {
-    return this.#map.has(key);
-  }
-  set(key: string, value: V): void {
-    this.#map.delete(key);
-    this.#map.set(key, value);
-    if (this.#map.size > MAX_CACHED) {
-      const oldest = this.#map.keys().next();
-      if (!oldest.done) this.#map.delete(oldest.value);
-    }
-  }
 }
 
 /** Reads at most `MAX_BODY_BYTES` of the body, as bytes. */
@@ -195,6 +175,24 @@ async function rawBody(request: Request): Promise<Uint8Array> {
   return body;
 }
 
+/** Waits `ms`, or rejects with the signal's reason once it aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(done, ms);
+    function done(): void {
+      signal.removeEventListener('abort', stop);
+      resolve();
+    }
+    function stop(): void {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener('abort', stop, { once: true });
+  });
+}
+
 function parseTarget(target: string): { readonly channel: string; readonly ts: string } {
   const match = TARGET.exec(target);
   if (!match?.[1] || !match[2]) {
@@ -221,22 +219,22 @@ export function createSlackLiveChannel(
   options: SlackLiveChannelOptions,
   timings: SlackTimings,
 ): LiveChannel {
-  const token = parseToken(options.token);
-  const signingSecret = parseCredential('signingSecret', options.signingSecret);
+  const token = parseToken(PREFIX, options.token);
+  const signingSecret = parseCredential(PREFIX, 'signingSecret', options.signingSecret);
   const channelOption = parseChannel(options.channel);
   const names = options.names === true;
   const avatars = options.avatars === true;
   /** `<channel>:<ts>` of a top-level message → its reference, or null when it isn't a request. */
-  const parents = new Bounded<string | null>();
+  const parents = new Bounded<string | null>(MAX_CACHED);
   /** `<channel>:<ts>` of a message in a thread this instance posted or saw → the thread's `ts`. */
-  const threads = new Bounded<string>();
+  const threads = new Bounded<string>(MAX_CACHED);
   const people = new Bounded<{
     readonly name: string | undefined;
     readonly avatar: string | undefined;
     readonly at: number;
-  }>();
+  }>(MAX_CACHED);
   /** Events whose files notice this instance posted, so Slack's retries don't post it again. */
-  const notified = new Bounded<true>();
+  const notified = new Bounded<true>(MAX_CACHED);
   /** Slack's error codes already warned about, once per instance. */
   const warned = new Set<string>();
 
@@ -283,7 +281,7 @@ export function createSlackLiveChannel(
   }
 
   /** Posts plain text; resolves to the message's channel and `ts`. */
-  async function post(
+  async function postMessage(
     fields: Json,
     call: CallContext,
   ): Promise<{ readonly channel: string; readonly ts: string }> {
@@ -415,6 +413,26 @@ export function createSlackLiveChannel(
     };
   }
 
+  /** Posts a labelled quote in the thread, and remembers it for a ✅ on it. */
+  async function postQuoted(
+    thread: { readonly channel: string; readonly ts: string },
+    message: { readonly text: string; readonly blocks: readonly unknown[] },
+    signal: AbortSignal,
+  ): Promise<void> {
+    const call = context(signal, timings.budgetMs, true);
+    const fields = { channel: thread.channel, thread_ts: thread.ts, text: message.text };
+    const posted = await postMessage({ ...fields, blocks: message.blocks }, call).catch(
+      (error: unknown) => {
+        // Slack documents no size limit for a quote: one it refuses goes as its labelled line.
+        if (error instanceof SlackChannelError && BLOCKS_REFUSED.has(error.code ?? '')) {
+          return postMessage(fields, call);
+        }
+        throw error;
+      },
+    );
+    remember(posted.channel, posted.ts, thread.ts);
+  }
+
   const ack = (): Response => new Response(null, { status: 200 });
 
   return {
@@ -424,7 +442,7 @@ export function createSlackLiveChannel(
     async open(report: ChatHandoffReport, live) {
       const call = context(live?.signal, timings.budgetMs, true);
       const channel = channelFor(report.bot);
-      const request = await post(
+      const request = await postMessage(
         {
           channel,
           text: reportText(report, live !== undefined),
@@ -436,7 +454,10 @@ export function createSlackLiveChannel(
       );
       if (live) {
         // The chat is open even if this fails: the team can still reply in the thread.
-        await post({ channel: request.channel, thread_ts: request.ts, text: INSTRUCTIONS }, call)
+        await postMessage(
+          { channel: request.channel, thread_ts: request.ts, text: INSTRUCTIONS },
+          call,
+        )
           .then((posted) => remember(posted.channel, posted.ts, request.ts))
           .catch(() => undefined);
       }
@@ -445,25 +466,47 @@ export function createSlackLiveChannel(
 
     async send(target, message, signal) {
       const thread = parseTarget(target);
-      const call = context(signal, timings.budgetMs, true);
-      const { text, blocks } = visitorMessage(message.text);
-      const fields = { channel: thread.channel, thread_ts: thread.ts, text };
-      const posted = await post({ ...fields, blocks }, call).catch((error: unknown) => {
-        // Slack documents no size limit for a quote: one it refuses goes as its labelled line.
-        if (error instanceof SlackChannelError && BLOCKS_REFUSED.has(error.code ?? '')) {
-          return post(fields, call);
-        }
-        throw error;
-      });
-      remember(posted.channel, posted.ts, thread.ts);
+      await postQuoted(thread, visitorMessage(message.text), signal);
+    },
+
+    async post(target, message, signal) {
+      const thread = parseTarget(target);
+      await postQuoted(thread, consoleMessage(message.text, message.name), signal);
     },
 
     async close(target, reason, signal) {
       const thread = parseTarget(target);
-      await post(
+      await postMessage(
         { channel: thread.channel, thread_ts: thread.ts, text: CLOSING[reason] },
         context(signal, timings.budgetMs, true),
       );
+    },
+
+    async earlier(target, conversation, signal) {
+      const thread = parseTarget(target);
+      const fields = { channel: thread.channel, thread_ts: thread.ts };
+      const posts = earlierPosts(conversation.report, conversation.messages, conversation.omitted);
+      let last = Date.now();
+      try {
+        for (const text of posts) {
+          signal.throwIfAborted();
+          if (!(await conversation.active())) return;
+          await pause(last + timings.postIntervalMs - Date.now(), signal);
+          last = Date.now();
+          const posted = await postMessage(
+            { ...fields, text },
+            context(signal, timings.budgetMs, true),
+          );
+          remember(posted.channel, posted.ts, thread.ts);
+        }
+      } catch (error) {
+        // Without the signal, which may have aborted, and without a retry: one try, best effort.
+        await postMessage(
+          { ...fields, text: EARLIER_MISSING },
+          context(undefined, timings.budgetMs, false),
+        ).catch(() => undefined);
+        throw error;
+      }
     },
 
     async receive(request) {
@@ -571,7 +614,7 @@ export function createSlackLiveChannel(
         // doesn't post it again, and a retry after a `503` (nothing posted yet) does.
         if (!notified.has(id)) {
           notified.set(id, true);
-          await post({ channel, thread_ts: threadTs, text: FILES_NOTICE }, call).catch(
+          await postMessage({ channel, thread_ts: threadTs, text: FILES_NOTICE }, call).catch(
             () => undefined,
           );
         }
@@ -595,12 +638,14 @@ export function createSlackLiveChannel(
 }
 
 /**
- * A live channel in Slack (ADR-0044, decision 8): each request for a person is posted to a
- * channel, and with live chat it opens a thread there. The team answers the visitor in the thread
- * and ends the chat with a ✅ reaction on the request or any message in its thread. Slack calls
- * `POST <basePath>/handoff/slack`, verified by the app's signing secret. Uses `fetch` and
- * `node:crypto`, with no Slack SDK. It logs only a setup mistake that makes replies do nothing,
- * once per Slack error code, with no token, channel, text or person in it.
+ * A live channel in Slack (ADR-0044, decision 8): each request for a person is posted to a channel,
+ * and with live chat it opens a thread there. The team answers the visitor in the thread and ends
+ * the chat with a ✅ reaction on the request or any message in its thread. For a bot with
+ * `handoff.live.wholeConversation`, the earlier messages follow in that thread. Replies written in
+ * the admin console are posted to the thread. Slack calls `POST <basePath>/handoff/slack`, verified
+ * by the app's signing secret. Uses `fetch` and `node:crypto`, with no Slack SDK. It logs only a
+ * setup mistake that makes replies do nothing, once per Slack error code, with no token, channel,
+ * text or person in it.
  */
 export function slackLiveChannel(options: SlackLiveChannelOptions): LiveChannel {
   return createSlackLiveChannel(options, TIMINGS);

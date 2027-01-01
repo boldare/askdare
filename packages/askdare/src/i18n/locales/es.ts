@@ -54,6 +54,7 @@ export const ES: Dictionary = {
   'handoff.missed':
     'Nadie ha podido unirse ahora mismo. El equipo tiene tu solicitud y te responderá si dejaste una forma de contactarte.',
   'handoff.person': 'Equipo',
+  'handoff.joinNotice': 'Las personas de nuestro equipo pueden leer este chat y unirse a él.',
   'form.submit': 'Enviar',
   'form.done': '¡Gracias! Hemos recibido tus datos.',
   'form.optional': '(opcional)',

@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type { ChatMessage, PendingFile, SentFile } from '../chat/state';
 import { pluralText } from '../i18n/format';
+import { isLiveHandoff } from '../protocol/handoff';
 import {
   MessageProvider,
   useChatConfig,
@@ -21,6 +22,7 @@ import {
 import { noticeText } from './handoff';
 import { Markdown, safeUrl } from './markdown';
 import { useMergedRef } from './refs';
+import { PlaceProvider, usePlaces, visuallyHidden } from './times';
 
 /** False for an answer that ended (or failed) before any text or sources, or options to show. */
 const hasContent = (message: ChatMessage): boolean =>
@@ -34,17 +36,29 @@ const hasContent = (message: ChatMessage): boolean =>
   (message.forms?.length ?? 0) > 0 ||
   message.approval !== undefined;
 
-export type MessagesProps = ComponentProps<'div'>;
+/**
+ * The offer after a live chat nobody joined (ADR-0056, decision 4): an answer with no text, only a
+ * handoff that isn't a live chat's, and maybe its form.
+ */
+const isOffer = (message: ChatMessage): boolean =>
+  message.role === 'assistant' &&
+  message.author === undefined &&
+  message.status === 'done' &&
+  message.text === '' &&
+  message.handoff !== undefined &&
+  !isLiveHandoff(message.handoff);
 
-/** Visually hidden, but read by screen readers. */
-const hidden = {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap',
-} as const;
+/** The words an offer shows first: the site's message, else the form's title or the status. */
+const offerWords = (t: ReturnType<typeof useTexts>, message: ChatMessage): string => {
+  if (message.handoffMessage) return message.handoffMessage;
+  if (message.forms?.some((form) => form.purpose !== 'lead')) return t('handoff.unavailableTitle');
+  const state = message.handoff;
+  return state === undefined || isLiveHandoff(state)
+    ? ''
+    : t(state === 'requested' ? 'handoff.connecting' : `handoff.${state}`);
+};
+
+export type MessagesProps = ComponentProps<'div'>;
 
 /**
  * The conversation, following the latest message as it streams. Holds the welcome, `LoadEarlier`,
@@ -64,6 +78,7 @@ export function Messages({ ref, ...props }: MessagesProps): ReactElement {
   /** Words to announce again, once the announcement was emptied. */
   const [again, setAgain] = useState<string>();
   const t = useTexts();
+  const afterMissed = useChatConfig().handoffUnavailable?.afterMissed;
   const loading = useChatState((state) => state.phase === 'loading');
   const messages = useChatState((state) => state.messages);
   const latest = messages.at(-1);
@@ -71,6 +86,8 @@ export function Messages({ ref, ...props }: MessagesProps): ReactElement {
   const first = useChatState((state) => state.messages[0]?.id);
   const loadingEarlier = useChatState((state) => state.earlier === 'loading');
   const shown = useRef(first);
+  /** The messages at the last look, for an offer put in among them. */
+  const known = useRef<readonly ChatMessage[]>([]);
   const log = own.current;
   // How far from the bottom the visitor reads, before older messages go in above.
   const fromBottom = first !== shown.current && log ? log.scrollHeight - log.scrollTop : 0;
@@ -148,6 +165,31 @@ export function Messages({ ref, ...props }: MessagesProps): ReactElement {
       }
     }
   }, [latest, commenting]);
+  // The offer after a live chat nobody joined comes after the missed line, which was read already.
+  // A fresh status paragraph isn't read reliably, so its words are read here once. Only one put in
+  // right after a message shown before: not on a load, nor in older messages loaded above.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the messages change
+  useEffect(() => {
+    const before = known.current;
+    known.current = messages;
+    if (!afterMissed || before.length === 0) return;
+    const ids = new Set(before.map((message) => message.id));
+    const said = messages
+      .flatMap((message, index) => {
+        const previous = messages[index - 1];
+        return isOffer(message) && !ids.has(message.id) && previous && ids.has(previous.id)
+          ? [offerWords(t, message)]
+          : [];
+      })
+      .join('\n');
+    if (said === '') return;
+    if (said === finished) {
+      setFinished('');
+      setAgain(said);
+    } else {
+      setFinished(said);
+    }
+  }, [messages]);
   // What gets focus comes fully into view: Firefox and Safari leave a control that is only partly
   // in view half clipped at the edge of the list (WCAG 2.4.11). A native listener, since Preact's
   // onFocus doesn't bubble.
@@ -171,7 +213,7 @@ export function Messages({ ref, ...props }: MessagesProps): ReactElement {
         {...props}
         ref={useMergedRef(own, ref)}
       />
-      <div data-ask-part="announcement" role="status" style={hidden}>
+      <div data-ask-part="announcement" role="status" style={visuallyHidden}>
         {finished}
       </div>
     </>
@@ -183,14 +225,19 @@ export interface MessageListProps {
   readonly children?: ReactNode;
 }
 
-/** Renders its children for every message worth showing. Has no element of its own. */
+/**
+ * Renders its children for every message worth showing. Has no element of its own. It places the
+ * times and day separators of `MessageTime` and `Day` over the messages it shows.
+ */
 export function MessageList({ children }: MessageListProps): ReactElement {
   const messages = useChatState((state) => state.messages);
+  const shown = messages.filter(hasContent);
+  const places = usePlaces(shown);
   return (
     <>
-      {messages.filter(hasContent).map((message) => (
+      {shown.map((message, index) => (
         <MessageProvider key={message.id} message={message}>
-          {children}
+          <PlaceProvider place={places[index]}>{children}</PlaceProvider>
         </MessageProvider>
       ))}
     </>

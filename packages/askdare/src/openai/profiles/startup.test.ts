@@ -94,6 +94,36 @@ describe('checkBotOnProvider', () => {
     expect(() => check(definition, setup)).toThrow(/Bot "support"/);
   });
 
+  describe('with services (ADR-0047, decision 6)', () => {
+    const moderated = { moderation: { model: 'moderation-model' } };
+    const voiced = { voice: { model: 'transcribe-model' } };
+
+    it.each<[string, Partial<BotDefinition>, NonNullable<ProviderSetup['services']>]>([
+      ['moderation', moderated, { transcription: false, moderation: true }],
+      ['voice input', voiced, { transcription: true, moderation: false }],
+    ])('accepts %s when its entry is set', (_, definition, services) => {
+      expect(() => check(definition, { services })).not.toThrow();
+    });
+
+    it.each<[string, Partial<BotDefinition>, NonNullable<ProviderSetup['services']>, RegExp]>([
+      [
+        'moderation',
+        moderated,
+        { transcription: true, moderation: false },
+        /services\.moderation.*onInput/s,
+      ],
+      [
+        'voice input',
+        voiced,
+        { transcription: false, moderation: true },
+        /services\.transcription.*Turn voice off/s,
+      ],
+    ])('refuses %s when only the other entry is set', (_, definition, services, message) => {
+      expect(() => check(definition, { services })).toThrow(TypeError);
+      expect(() => check(definition, { services })).toThrow(message);
+    });
+  });
+
   // https://openrouter.ai/docs/guides/routing/model-variants/overview, read 2026-12-24.
   it.each([
     ['the web search variant', 'vendor/model:online', /web search/],

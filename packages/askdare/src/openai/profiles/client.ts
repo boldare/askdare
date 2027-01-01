@@ -1,14 +1,6 @@
 import OpenAI from 'openai';
-import type { OpenAIClientOptions } from '../client';
+import { isolatedOptions, type OpenAIClientOptions } from '../client';
 import type { ProviderProfile } from './profile';
-
-/** The names in `OPENAI_CUSTOM_HEADERS`, which the SDK adds to every client's requests. */
-function customHeaderNames(): string[] {
-  return (process.env['OPENAI_CUSTOM_HEADERS'] ?? '').split('\n').flatMap((line) => {
-    const colon = line.indexOf(':');
-    return colon > 0 ? [line.slice(0, colon).trim()] : [];
-  });
-}
 
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== '' ? value : undefined;
@@ -156,21 +148,13 @@ function profileFetch(send: typeof fetch): typeof fetch {
  */
 export function createProfileClient(
   profile: ProviderProfile,
-  options: Omit<OpenAIClientOptions, 'baseURL'>,
+  options: Omit<OpenAIClientOptions, 'baseURL' | 'givenKey' | 'refuseRedirects'>,
 ): OpenAI {
+  const isolated = isolatedOptions(options.apiKey);
   return new OpenAI({
-    apiKey: options.apiKey,
-    adminAPIKey: null,
-    organization: null,
-    project: null,
-    webhookSecret: null,
+    ...isolated,
     baseURL: profile.baseURL,
-    defaultHeaders: {
-      ...Object.fromEntries(customHeaderNames().map((name) => [name, null])),
-      // Again here, since a custom `Authorization` header set to null would remove the SDK's own.
-      Authorization: `Bearer ${options.apiKey}`,
-      ...profile.headers,
-    },
+    defaultHeaders: { ...isolated.defaultHeaders, ...profile.headers },
     fetch: profileFetch(options.fetch ?? fetch),
     timeout: options.timeoutMs ?? 60_000,
     maxRetries: options.maxRetries ?? 2,

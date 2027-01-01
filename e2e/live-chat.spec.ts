@@ -52,12 +52,19 @@ async function write(chat: Locator | FrameLocator, text: string): Promise<void> 
   ).toHaveCount(1);
 }
 
-/** Asks the bot something, then for a person, and waits until a person is asked. */
-async function askForPerson(chat: Locator | FrameLocator): Promise<void> {
+/**
+ * Asks the bot something, then for a person, and waits until a person is asked. `answered` runs
+ * once the bot's answer is done, before the request.
+ */
+async function askForPerson(
+  chat: Locator | FrameLocator,
+  answered?: () => Promise<void>,
+): Promise<void> {
   await write(chat, 'Hello');
   await expect(
     chat.locator('[data-ask-part="message"][data-role="assistant"]').last(),
   ).toHaveAttribute('data-status', 'done');
+  await answered?.();
   await chat.getByRole('button', { name: 'Talk to a person' }).click();
   // A line in the conversation says so, and the message field.
   await expect(chat.locator('[data-ask-part="notice"][data-state="waiting"]')).toContainText(ASKED);
@@ -139,6 +146,20 @@ test('in the widget: a person joins, writes, the badge counts a reply, and the c
     PLACEHOLDER,
   );
 
+  // The full date over a time hides on Escape, with the pointer still there, before the chat
+  // closes; it shows again once the pointer comes back.
+  const time = replies(chat).locator('[data-ask-part="message-time"]');
+  const date = () => time.evaluate((element) => getComputedStyle(element, '::after').content);
+  await time.hover();
+  await expect.poll(date).toContain('20');
+  await page.keyboard.press('Escape');
+  await expect.poll(date).toBe('none');
+  await expect(footer).toBeVisible();
+  await footer.hover();
+  await time.hover();
+  await expect.poll(date).toContain('20');
+  await footer.hover();
+
   // With the panel closed, the next reply counts on the launcher's badge. Closed from inside: on a
   // phone the panel covers the launcher.
   await chat.getByRole('button', { name: 'Close chat' }).click();
@@ -185,7 +206,9 @@ test.describe('inside a page', () => {
   test('shows a reply and the lines once after a reload, in the same places', async ({ page }) => {
     await page.goto(PAGE);
     const chat = page.locator('.inline-chat');
-    await askForPerson(chat);
+    // By default only a live chat's messages show times (ADR-0058): none before the request.
+    const times = chat.locator('[data-ask-part="message-time"]');
+    await askForPerson(chat, () => expect(times).toHaveCount(0));
     const question = unique('Can someone call me?');
     await write(chat, question);
     await person(page, question, 'Sure, what’s your number?');
@@ -196,6 +219,11 @@ test.describe('inside a page', () => {
     );
     const before = await timeline(chat);
     expect(before.filter((item) => item.startsWith('('))).toEqual([`(${ASKED})`, `(${JOINED})`]);
+    const timed = await times.count();
+    expect(timed).toBeGreaterThan(0);
+    for (const time of await times.all()) {
+      expect(Number.isNaN(Date.parse((await time.getAttribute('datetime')) ?? ''))).toBe(false);
+    }
 
     // After a reload the history has the reply, and the first read, without a cursor, brings it
     // again: it shows once.
@@ -206,6 +234,8 @@ test.describe('inside a page', () => {
     expect(live.bodies[0]).not.toHaveProperty('after');
     await expect(replies(chat)).toHaveCount(1);
     expect(await timeline(chat)).toEqual(before);
+    // The store's times in place of the page's, in the same places.
+    await expect(times).toHaveCount(timed);
     await expect(chat.locator('[data-ask-part="disclosure"]')).toHaveText(LIVE_NOW);
     // Restored, so not announced again.
     await expect(chat.locator('[data-ask-part="announcement"]')).toHaveText('');

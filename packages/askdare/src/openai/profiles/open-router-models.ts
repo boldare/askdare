@@ -1,4 +1,4 @@
-import type { RefusedModel } from './profile';
+import type { RefusedModel } from '../../model/provider-checks';
 
 /*
  * What an OpenRouter model ID can carry besides the model

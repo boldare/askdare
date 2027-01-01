@@ -13,7 +13,8 @@ export interface UpstashTurnLogOptions {
   readonly prefix?: string;
   /**
    * How often a waiting reader checks for new events, in ms. Default 150. Upstash's REST API
-   * can't block on a stream (`XREAD BLOCK`), so `wait` polls; each check is one command.
+   * can't block on a stream (`XREAD BLOCK`), so `wait` polls. Upstash bills each
+   * check that finds the turn as three commands: the script and the two it runs.
    */
   readonly pollMs?: number;
 }

@@ -36,6 +36,7 @@ describe('applyEvent', () => {
         citations: [{ index: 1, title: 'Pricing', url: 'https://example.com/pricing' }],
         attachments: 0,
         status: 'done',
+        at: expect.any(Number),
       },
     ]);
   });
@@ -188,6 +189,84 @@ describe('handoff and forms', () => {
   });
 });
 
+describe('the site’s words while nobody is available (ADR-0056)', () => {
+  const link = { url: 'https://example.com/book', label: 'Book a call' };
+  const words = (message: ChatMessage | undefined) => ({
+    handoff: message?.handoff,
+    handoffMessage: message?.handoffMessage,
+    handoffLink: message?.handoffLink,
+  });
+
+  it('takes the message and the link from history, beside the state', () => {
+    const message = fromHistory({
+      id: 'h',
+      role: 'assistant',
+      text: '',
+      citations: [],
+      attachments: 0,
+      handoff: { state: 'unavailable', message: 'Back at 9:00.\nSee you then.', link },
+    });
+    expect(words(message)).toEqual({
+      handoff: 'unavailable',
+      handoffMessage: 'Back at 9:00.\nSee you then.',
+      handoffLink: link,
+    });
+    // The object of the wire isn't kept beside them.
+    expect(message.handoff).toBe('unavailable');
+  });
+
+  it('sets both from an event that carries one, and clears the missing one', () => {
+    let messages = applyEvent([], { type: 'message.start', messageId: 'm' });
+    messages = applyEvent(messages, {
+      type: 'handoff',
+      messageId: 'm',
+      state: 'unavailable',
+      message: 'Back at 9:00.',
+      link,
+    });
+    expect(words(messages[0])).toEqual({
+      handoff: 'unavailable',
+      handoffMessage: 'Back at 9:00.',
+      handoffLink: link,
+    });
+    messages = applyEvent(messages, {
+      type: 'handoff',
+      messageId: 'm',
+      state: 'unavailable',
+      link,
+    });
+    expect(words(messages[0])).toEqual({
+      handoff: 'unavailable',
+      handoffMessage: undefined,
+      handoffLink: link,
+    });
+  });
+
+  it('clears them when a new handoff starts, and keeps them through a final state without', () => {
+    let messages = applyEvent([], { type: 'message.start', messageId: 'm' });
+    messages = applyEvent(messages, {
+      type: 'handoff',
+      messageId: 'm',
+      state: 'requested',
+      message: 'Leave us a message.',
+      link,
+    });
+    // The message form is sent: the words it showed stay.
+    messages = applyEvent(messages, { type: 'handoff', messageId: 'm', state: 'saved' });
+    expect(words(messages[0])).toEqual({
+      handoff: 'saved',
+      handoffMessage: 'Leave us a message.',
+      handoffLink: link,
+    });
+    messages = applyEvent(messages, { type: 'handoff', messageId: 'm', state: 'requested' });
+    expect(words(messages[0])).toEqual({
+      handoff: 'requested',
+      handoffMessage: undefined,
+      handoffLink: undefined,
+    });
+  });
+});
+
 describe('a live chat (ADR-0044)', () => {
   const message = (id: string, change: Partial<ChatMessage> = {}): ChatMessage => ({
     id,
@@ -231,6 +310,7 @@ describe('a live chat (ADR-0044)', () => {
       name: 'Anna',
       status: 'done',
       handoff: undefined,
+      at: expect.any(Number),
     });
   });
 
@@ -368,6 +448,205 @@ describe('a live chat (ADR-0044)', () => {
     expect(canSend(state)).toBe(false);
     expect(canSend({ ...state, draft: 'Hi' })).toBe(true);
     expect(canSend({ ...state, messages: [] })).toBe(true);
+  });
+});
+
+describe('when messages were written (ADR-0058)', () => {
+  const PAGE = new Date(2026, 11, 31, 14, 5).getTime();
+  const STORED = new Date(2026, 11, 31, 14, 4, 58).getTime();
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(PAGE);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('gives an answer the page’s clock at its start, and keeps it to its end', () => {
+    let messages = applyEvent([], { type: 'message.start', messageId: 'm' });
+    expect(messages[0]?.at).toBe(PAGE);
+    vi.setSystemTime(PAGE + 30_000);
+    messages = applyEvent(messages, { type: 'text.delta', messageId: 'm', delta: 'Hi' });
+    messages = applyEvent(messages, { type: 'message.end', messageId: 'm', reason: 'completed' });
+    expect(messages[0]).toMatchObject({ status: 'done', at: PAGE });
+  });
+
+  it('keeps the time of a history message, and makes none up without one', () => {
+    const answer = {
+      id: 'm',
+      role: 'assistant',
+      text: 'Hi',
+      citations: [],
+      attachments: 0,
+    } as const;
+    expect(fromHistory({ ...answer, at: STORED }).at).toBe(STORED);
+    expect(fromHistory(answer)).not.toHaveProperty('at');
+  });
+
+  it("keeps the server's time on a person's message from /live, or gives it the page's clock", () => {
+    const asked: readonly ChatMessage[] = [
+      fromHistory({ id: 'u1', role: 'user', text: 'A person', citations: [], attachments: 0 }),
+      {
+        ...fromHistory({
+          id: 'a1',
+          role: 'assistant',
+          text: 'Asked.',
+          citations: [],
+          attachments: 0,
+        }),
+        handoff: 'live',
+      },
+    ];
+    const person = (id: string, at?: number): HistoryMessage => ({
+      id,
+      role: 'assistant',
+      text: id,
+      citations: [],
+      attachments: 0,
+      author: 'person',
+      ...(at === undefined ? {} : { at }),
+    });
+    const after = applyLive(asked, {
+      state: 'live',
+      messages: [person('p1', STORED), person('p2')],
+    });
+    expect(after.map(({ id, at }) => [id, at])).toEqual([
+      ['u1', undefined],
+      ['a1', undefined],
+      ['p1', STORED],
+      ['p2', PAGE],
+    ]);
+    // A read that brings nothing new changes no time.
+    vi.setSystemTime(PAGE + 60_000);
+    const again = applyLive(after, {
+      state: 'live',
+      messages: [person('p1', STORED), person('p2')],
+    });
+    expect(again.map(({ at }) => at)).toEqual([undefined, undefined, STORED, PAGE]);
+  });
+});
+
+describe('a person who joined though nobody asked (ADR-0055, decision 8)', () => {
+  const NOW = Date.UTC(2026, 11, 31, 10);
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const message = (id: string, change: Partial<ChatMessage> = {}): ChatMessage => ({
+    id,
+    role: 'assistant',
+    text: id,
+    citations: [],
+    attachments: 0,
+    status: 'done',
+    ...change,
+  });
+  const person = (id: string, name?: string): HistoryMessage => ({
+    id,
+    role: 'assistant',
+    text: `From ${id}`,
+    citations: [],
+    attachments: 0,
+    author: 'person',
+    ...(name ? { name } : {}),
+  });
+  const watching = { watching: true };
+  const lines = (messages: readonly ChatMessage[]) =>
+    messages.flatMap(({ id, notices }) =>
+      (notices ?? []).map(({ state, name }) => `${id}:${state}${name ? `:${name}` : ''}`),
+    );
+
+  it('puts live on the latest answer, with the line after it and before the replies', () => {
+    const visited = [message('u1', { role: 'user' }), message('a1')];
+    const after = applyLive(visited, { state: 'live', messages: [person('p1', 'Tom')] }, watching);
+    expect(after.map(({ id, handoff }) => [id, handoff])).toEqual([
+      ['u1', undefined],
+      ['a1', 'live'],
+      ['p1', undefined],
+    ]);
+    expect(after[1]?.notices).toEqual([{ state: 'live', at: NOW, name: 'Tom' }]);
+    expect(liveChat(after)).toBe('live');
+  });
+
+  it("never on the visitor's own message, also when it is the latest", () => {
+    const sent = [message('a0'), message('u1', { role: 'user' })];
+    const after = applyLive(sent, { state: 'live', messages: [person('p1', 'Tom')] }, watching);
+    expect(after.map(({ id, handoff }) => [id, handoff])).toEqual([
+      ['a0', 'live'],
+      ['u1', undefined],
+      ['p1', undefined],
+    ]);
+    expect(lines(after)).toEqual(['a0:live:Tom']);
+    // With no answer at all, the reply takes the state, and the line follows the visitor.
+    const alone = applyLive(
+      [message('u1', { role: 'user' })],
+      { state: 'live', messages: [person('p1')] },
+      watching,
+    );
+    expect(alone.map(({ id, handoff }) => [id, handoff])).toEqual([
+      ['u1', undefined],
+      ['p1', 'live'],
+    ]);
+    expect(lines(alone)).toEqual(['u1:live']);
+  });
+
+  it('puts waiting on the latest answer with no line', () => {
+    const visited = [message('u1', { role: 'user' }), message('a1')];
+    const after = applyLive(visited, { state: 'waiting', messages: [] }, watching);
+    expect(after[1]?.handoff).toBe('waiting');
+    expect(lines(after)).toEqual([]);
+  });
+
+  it('changes no state for a chat that is over: a one-way state stays', () => {
+    const sent = [message('u1', { role: 'user' }), message('a1', { handoff: 'sent' })];
+    for (const state of ['ended', 'missed'] as const) {
+      const after = applyLive(sent, { state, messages: [] }, watching);
+      expect(
+        after.map(({ handoff }) => handoff),
+        state,
+      ).toEqual([undefined, 'sent']);
+      expect(lines(after), state).toEqual([]);
+      expect(after[1]).toBe(sent[1]);
+    }
+    // Without the option, today's rule: the read's state goes on the known handoff.
+    expect(applyLive(sent, { state: 'ended', messages: [] })[1]?.handoff).toBe('ended');
+  });
+
+  it('starts a second chat after an end, after the first chat’s last message', () => {
+    const over = [
+      message('u1', { role: 'user' }),
+      message('a1', { handoff: 'ended' }),
+      fromHistory(person('p1', 'Tom')),
+    ];
+    const after = applyLive(over, { state: 'live', messages: [person('p2', 'Eva')] }, watching);
+    expect(lines(after)).toEqual(['p1:live:Eva']);
+    expect(liveChat(after)).toBe('live');
+    // On the bot's newest answer, where a reload puts it, not on the first chat's reply.
+    expect(after.map(({ id, handoff }) => [id, handoff])).toEqual([
+      ['u1', undefined],
+      ['a1', 'live'],
+      ['p1', undefined],
+      ['p2', undefined],
+    ]);
+  });
+
+  it('takes the reply that carries the first chat’s state, so the newest state is the new chat’s', () => {
+    const over = [
+      message('a1'),
+      message('u1', { role: 'user' }),
+      { ...fromHistory(person('p1', 'Tom')), handoff: 'ended' as const },
+    ];
+    const after = applyLive(over, { state: 'live', messages: [person('p2', 'Eva')] }, watching);
+    expect(after.map(({ handoff }) => handoff)).toEqual([undefined, undefined, 'live', undefined]);
+    expect(liveChat(after)).toBe('live');
+  });
+
+  it('takes a person’s reply when the page shows no answer of the bot', () => {
+    const replies = [fromHistory(person('p1', 'Tom')), message('u1', { role: 'user' })];
+    const after = applyLive(replies, { state: 'live', messages: [person('p2')] }, watching);
+    expect(after.map(({ handoff }) => handoff)).toEqual(['live', undefined, undefined]);
   });
 });
 

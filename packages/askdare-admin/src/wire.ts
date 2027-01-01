@@ -8,6 +8,7 @@
 export interface WireTokens {
   readonly input: number;
   readonly cachedInput: number;
+  readonly cacheWrite: number;
   readonly output: number;
 }
 
@@ -36,6 +37,8 @@ export interface WireModelDay {
   readonly webSearchCalls: number;
   /** `null` when there were searches and the app passed no web search price. */
   readonly webSearchCost: number | null;
+  /** Turns that moved to this model as a fallback, when the bot's own model failed for a while. */
+  readonly fallbackTurns: number;
 }
 
 /** One bot and day: what has no model. */
@@ -72,6 +75,8 @@ export interface WireTotals {
   /** Models in the range the app passed no price for. */
   readonly unpriced: readonly string[];
   readonly webSearch: WireWebSearch;
+  /** As in {@link WireModelDay}, over every row. */
+  readonly fallbackTurns: number;
 }
 
 /** The `days` action's answer. */

@@ -20,6 +20,7 @@ import {
 } from 'react';
 import { StartOverQuestion } from './confirm';
 import { type Skin, SkinContext } from './context';
+import { dismissFullTimes } from './dismiss';
 import { DefaultFooter } from './footer';
 import { DefaultHeader } from './header';
 import { DefaultMessage } from './message';
@@ -78,7 +79,8 @@ export function DefaultPanel({
     requestAnimationFrame(() => restartRef.current?.focus());
   };
 
-  // Escape answers a question of the chat, else cancels a dictation, else closes the chat. Inside a page,
+  // Escape hides a time's full date, which covers the messages above it. Else it answers a question
+  // of the chat, else cancels a dictation, else closes the chat. Inside a page,
   // only when it is pressed in the chat; as the whole document (the iframe), wherever focus is.
   const main = headingLevel === 1;
   const panelRef = useRef<HTMLElement>(null);
@@ -94,6 +96,10 @@ export function DefaultPanel({
     const onKey = (event: KeyboardEvent): void => {
       // Not when a handler already used it, or while an input method composes text.
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (dismissFullTimes(panelRef.current, '[data-ask-part="message-time"]')) {
+        event.preventDefault();
+        return;
+      }
       const inside = event.target instanceof Node && panelRef.current?.contains(event.target);
       if (ownsDocument || inside) onEscape.current();
     };

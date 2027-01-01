@@ -1,4 +1,10 @@
-import type { LiveChannel, LiveEndReason, LiveEvent } from '../handoff/live';
+import type {
+  LiveChannel,
+  LiveEarlierConversation,
+  LiveEarlierMessage,
+  LiveEndReason,
+  LiveEvent,
+} from '../handoff/live';
 import type { ChatHandoffReport } from '../handoff/report';
 
 /** One call askdare made to a {@link memoryLiveChannel}, in order. */
@@ -11,7 +17,24 @@ export type MemoryLiveCall =
       readonly target: string;
     }
   | { readonly kind: 'send'; readonly target: string; readonly text: string; readonly at: number }
-  | { readonly kind: 'close'; readonly target: string; readonly reason: LiveEndReason };
+  | { readonly kind: 'close'; readonly target: string; readonly reason: LiveEndReason }
+  | {
+      /** The conversation before the request, for a bot with `handoff.live.wholeConversation`. */
+      readonly kind: 'earlier';
+      readonly target: string;
+      readonly messages: readonly LiveEarlierMessage[];
+      readonly omitted: LiveEarlierConversation['omitted'];
+    }
+  | {
+      /** A reply written in the admin console, once it was stored (ADR-0055). */
+      readonly kind: 'post';
+      readonly target: string;
+      readonly text: string;
+      readonly name?: string | undefined;
+      readonly at: number;
+    };
+
+type MemoryLiveMethod = 'open' | 'send' | 'close' | 'earlier' | 'post';
 
 export interface MemoryLiveChannelOptions {
   /** The route segment. Default `memory`. */
@@ -22,6 +45,8 @@ export interface MemoryLiveChannelOptions {
   readonly now?: () => number;
   /** Where people's pictures may come from, as `LiveChannel.avatarOrigins`. Default none. */
   readonly avatarOrigins?: readonly string[];
+  /** Whether it has `post()`, for the replies written in the admin console. Default `true`. */
+  readonly post?: boolean;
 }
 
 /** An inbound event as a test writes it: `target` defaults to the one its `ref` was opened with. */
@@ -38,7 +63,7 @@ export interface MemoryLiveChannel extends LiveChannel {
   /** The newest target opened, if any. */
   latestTarget(): string | undefined;
   /** Makes the next call of `method` throw, as a vendor's outage would. */
-  failNext(method: 'open' | 'send' | 'close'): void;
+  failNext(method: 'open' | 'send' | 'close' | 'earlier' | 'post'): void;
   /**
    * A signed inbound request for `POST <basePath>/handoff/<name>` at `url`, as the vendor would
    * send it. `at` signs it at another time (epoch ms), to test the timestamp window; `secret`
@@ -91,11 +116,11 @@ export function memoryLiveChannel(options: MemoryLiveChannelOptions = {}): Memor
   const now = options.now ?? Date.now;
   const calls: MemoryLiveCall[] = [];
   const refs = new Map<string, string>();
-  const failing = new Set<'open' | 'send' | 'close'>();
+  const failing = new Set<MemoryLiveMethod>();
   let opened = 0;
   let latest: string | undefined;
 
-  const check = (method: 'open' | 'send' | 'close'): void => {
+  const check = (method: MemoryLiveMethod): void => {
     if (!failing.delete(method)) return;
     throw new Error(`memoryLiveChannel: ${method} failed`);
   };
@@ -131,6 +156,23 @@ export function memoryLiveChannel(options: MemoryLiveChannelOptions = {}): Memor
       check('close');
       calls.push({ kind: 'close', target, reason });
     },
+
+    // Posts nothing, so it never asks `active()`: the whole call is recorded at once.
+    async earlier(target, conversation) {
+      check('earlier');
+      const { messages, omitted } = conversation;
+      calls.push({ kind: 'earlier', target, messages, omitted });
+    },
+
+    ...(options.post === false
+      ? {}
+      : {
+          async post(target: string, message: Parameters<NonNullable<LiveChannel['post']>>[1]) {
+            check('post');
+            const { text, name, at } = message;
+            calls.push({ kind: 'post', target, text, ...(name === undefined ? {} : { name }), at });
+          },
+        }),
 
     async receive(request) {
       const signature = request.headers.get(SIGNATURE) ?? '';

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-21
+- **Amended by:** [ADR-0052](0052-commitments-guard.md) (2026-12-25): a third outcome of an output check, and one check that fails closed.
 - **Extends:** [ADR-0019](0019-compliance-and-guardrails.md), decision 2, which left the streaming policy to task 0.5-3. ADR-0019 stays as written.
 
 ## Context

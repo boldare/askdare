@@ -1,13 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 import { type Bot, createBot } from '../bot/define-bot';
+import { newItemId } from '../conversations/items';
+import { memoryConversations } from '../conversations/memory';
 import { type FakeConversations, fakeConversations } from '../conversations/testing/fake-store';
 import { AskdareError } from '../errors';
-import type { ModelGateway, TurnRequest, TurnResult } from '../gateway';
+import type {
+  FallbackTarget,
+  ModelGateway,
+  StepRecord,
+  TokenUsage,
+  TurnRequest,
+  TurnResult,
+} from '../gateway';
 import type { ProtocolEvent } from '../protocol/events';
 import { decodeEvent, SseParser } from '../protocol/sse';
 import { memoryTurnLog } from '../resume/memory-turn-log';
 import { turnKey } from '../resume/turn-key';
 import type { TurnEventLog } from '../resume/turn-log';
+import type { PortStep, TurnPort } from '../turn/port';
+import { runTurn } from '../turn/run-turn';
+import { GatewayUnavailableError } from './gateway-unavailable';
 import {
   STREAM_HEADERS,
   type StreamTurnOptions,
@@ -439,6 +451,94 @@ describe('streamTurn', () => {
     });
     expect(failed).toMatchObject({ outcome: 'failed', steps: 1 });
     expect(failed).not.toHaveProperty('costUsd');
+  });
+
+  it("reports each model's part of a turn where a call ran on more than one model", async () => {
+    const reported = async (steps: readonly StepRecord[]): Promise<ChatUsageReport | undefined> => {
+      const gateway = fakeGateway(async (request) => {
+        for (const step of steps) request.onStep?.(step);
+        return COMPLETED;
+      });
+      let report: ChatUsageReport | undefined;
+      let work: Promise<unknown> | undefined;
+      await collect(
+        streamTurn(
+          options({
+            gateway,
+            report: (each) => {
+              report = each;
+            },
+            waitUntil: (promise) => {
+              work = promise;
+            },
+          }),
+        ),
+      );
+      await work;
+      return report;
+    };
+    const used = (n: number) => ({
+      inputTokens: 10 * n,
+      cachedInputTokens: n,
+      cacheWriteTokens: 0,
+      outputTokens: 2 * n,
+      reasoningTokens: 0,
+    });
+    // A step that handed over, then one on the model that answered.
+    const handedOver = await reported([
+      {
+        model: 'model-b',
+        usage: used(3),
+        byModel: [
+          { model: 'model-a', usage: used(1) },
+          { model: 'model-b', usage: used(2) },
+        ],
+      },
+      { model: 'model-b', usage: used(4) },
+    ]);
+    expect(handedOver).toMatchObject({
+      model: 'model-b',
+      usage: used(7),
+      usageByModel: [
+        { model: 'model-a', usage: used(1) },
+        { model: 'model-b', usage: used(6) },
+      ],
+    });
+    // A step without a model counts under the bot's.
+    expect(
+      (
+        await reported([
+          { model: undefined, usage: used(1) },
+          {
+            model: 'model-b',
+            usage: used(3),
+            byModel: [
+              { model: 'model-a', usage: used(1) },
+              { model: 'model-b', usage: used(2) },
+            ],
+          },
+        ])
+      )?.usageByModel,
+    ).toEqual([
+      { model: 'test-model', usage: used(1) },
+      { model: 'model-a', usage: used(1) },
+      { model: 'model-b', usage: used(2) },
+    ]);
+    // Steps on two models, none of which split: as before.
+    const plain = await reported([
+      { model: 'model-a', usage: used(1) },
+      { model: 'model-b', usage: used(2) },
+    ]);
+    expect(plain).toMatchObject({ model: 'model-b', usage: used(3) });
+    expect(plain).not.toHaveProperty('usageByModel');
+    // More models than a store takes.
+    const many = Array.from({ length: 9 }, (_, index) => ({
+      model: `model-${index}`,
+      usage: used(1),
+    }));
+    const tooMany = await reported([{ model: 'model-8', usage: used(9), byModel: many }]);
+    expect(tooMany).toMatchObject({ usage: used(9) });
+    expect(tooMany).not.toHaveProperty('usageByModel');
   });
 
   it('records what is known of a turn that broke off, as a part (code review)', async () => {
@@ -1054,5 +1154,416 @@ describe('streamTurn: tools read at runtime', () => {
         message: 'MCP server "crm" could not be listed.',
       }),
     );
+  });
+});
+
+describe('handoff.offer (ADR-0056)', () => {
+  const answering = (reply = 'Hi!') =>
+    fakeGateway(async (request) => {
+      request.emit({ type: 'text.delta', messageId: request.messageId, delta: reply });
+      return { ...COMPLETED, replies: ['Thanks'] };
+    });
+
+  it('sends none without the option', async () => {
+    const { events } = await collect(streamTurn(options({ gateway: answering() })));
+    expect(events.some((event) => event.type === 'handoff.offer')).toBe(false);
+  });
+
+  it('comes once, after replies and right before message.end, with the check’s answer', async () => {
+    for (const offered of [true, false]) {
+      const { events } = await collect(
+        streamTurn(options({ gateway: answering(), offered: Promise.resolve(offered) })),
+      );
+      const types = events.map((event) => event.type);
+      expect(types.filter((type) => type === 'handoff.offer')).toHaveLength(1);
+      expect(types.slice(-3)).toEqual(['replies', 'handoff.offer', 'message.end']);
+      expect(events.at(-2)).toEqual({ type: 'handoff.offer', messageId: 'id_2', offered });
+    }
+  });
+
+  it('waits for a late answer once the answer is complete, never before a text delta', async () => {
+    let answer!: (value: boolean) => void;
+    const offered = new Promise<boolean>((resolve) => {
+      answer = resolve;
+    });
+    const seen: string[] = [];
+    const read = collect(
+      streamTurn(
+        options({ gateway: answering(), offered, onEvent: (event) => seen.push(event.type) }),
+      ),
+    );
+    await sleep(20);
+    expect(seen).toContain('text.delta');
+    expect(seen).not.toContain('message.end');
+    answer(false);
+    const { events } = await read;
+    expect(events.slice(-2).map((event) => event.type)).toEqual(['handoff.offer', 'message.end']);
+    expect(events.at(-2)).toMatchObject({ offered: false });
+  });
+
+  it('sends none for a turn that ends with an error', async () => {
+    const gateway = fakeGateway(async () => {
+      throw new AskdareError('upstream_error');
+    });
+    const { events } = await collect(
+      streamTurn(options({ gateway, offered: Promise.resolve(true) })),
+    );
+    expect(events.at(-1)?.type).toBe('error');
+    expect(events.some((event) => event.type === 'handoff.offer')).toBe(false);
+  });
+
+  it('goes into the turn log like every event', async () => {
+    const resume = memoryTurnLog();
+    let work: Promise<unknown> | undefined;
+    const { events } = await collect(
+      streamTurn(
+        options({
+          gateway: answering(),
+          offered: Promise.resolve(false),
+          resume,
+          waitUntil: (promise) => {
+            work = promise;
+          },
+        }),
+      ),
+    );
+    await work;
+    expect(events.some((event) => event.type === 'handoff.offer')).toBe(true);
+    const key = await turnKey(async (value) => `hmac(${value})`, bot.id, 'conv_new', 'id_2');
+    const entries = await resume.read(key, 0);
+    expect(entries?.map(({ event }) => event)).toEqual(events);
+  });
+});
+
+describe('a turn that moves to the fallback model (ADR-0047, decision 10)', () => {
+  /** What a provider throws when it is down for a while. */
+  class Outage extends Error {
+    override readonly name = 'Outage';
+  }
+  const STEP_USAGE: TokenUsage = { ...COMPLETED.usage, inputTokens: 25_000 };
+  type Said = string | Error | ((request: TurnRequest) => string | Error);
+  interface SaidStep extends PortStep {
+    readonly text: string;
+  }
+
+  /** A provider behind core's turn loop that says each of `script` in turn, or throws it. */
+  function scriptedPort(request: TurnRequest, name: string, script: readonly Said[]): TurnPort {
+    let calls = 0;
+    const port: TurnPort<SaidStep> = {
+      model: { provider: name, family: request.bot.model },
+      replies: 'off',
+      inlineFiles: true,
+      accept: () => {},
+      async step() {
+        const next = script[calls] ?? script.at(-1) ?? '';
+        calls += 1;
+        const said = typeof next === 'function' ? next(request) : next;
+        if (said instanceof Error) throw said;
+        request.emit({ type: 'text.delta', messageId: request.messageId, delta: said });
+        return {
+          reason: 'completed',
+          model: `${request.bot.model}-2026`,
+          usage: STEP_USAGE,
+          usageKnown: true,
+          costUsd: name === 'backup' ? 0.002 : undefined,
+          lostAttempt: false,
+          webSearchCalls: 0,
+          functionCalls: [],
+          answerItemId: 'msg_said',
+          textItemId: 'msg_said',
+          searchedFiles: false,
+          citedFiles: false,
+          text: said,
+        };
+      },
+      stored: (step) => ({
+        items: [
+          {
+            id: newItemId(),
+            type: 'message',
+            role: 'assistant',
+            parts: [{ type: 'text', text: step.text }],
+          },
+        ],
+        ids: new Map(),
+      }),
+      recover: async () => undefined,
+      blocked: () => false,
+      temporary: (error) => error instanceof Outage,
+      failure: (error) =>
+        error instanceof AskdareError
+          ? error
+          : new AskdareError('upstream_error', { cause: `${name} failed.` }),
+    };
+    return port;
+  }
+
+  /** A gateway that runs turns through core's loop on `scriptedPort`, with every request it got. */
+  function portGateway(
+    name: string,
+    script: readonly Said[],
+    extra: Partial<ModelGateway> = {},
+  ): ModelGateway & { readonly requests: TurnRequest[] } {
+    const requests: TurnRequest[] = [];
+    const turnPort = (request: TurnRequest): TurnPort => {
+      requests.push(request);
+      return scriptedPort(request, name, script);
+    };
+    return {
+      requests,
+      uploadFile: async () => 'file-1',
+      deleteFiles: async () => {},
+      transcribe: async () => ({ text: '', seconds: 0 }),
+      diagnose: async () => [],
+      runTurn: (request) => runTurn(turnPort(request), request),
+      turnPort,
+      ...extra,
+    };
+  }
+
+  const down = new Outage('The bot’s provider is down.');
+  const settled = { reasoningEffort: 'low' } as const;
+  const moving = createBot({
+    id: 'support',
+    model: { id: 'test-model', verbosity: 'low' },
+    instructions: 'Be brief.',
+    limits: { compactAt: 20_000 },
+  });
+
+  /** Runs one turn to the end of its `waitUntil` work. */
+  async function run(overrides: Partial<StreamTurnOptions>) {
+    let work: Promise<unknown> = Promise.resolve();
+    const errors: AskdareError[] = [];
+    const reports: ChatUsageReport[] = [];
+    const records: TurnRecordInput[] = [];
+    const { events } = await collect(
+      streamTurn(
+        options({
+          bot: moving,
+          conversations: memoryConversations(),
+          onError: (error) => void errors.push(error),
+          report: (report) => void reports.push(report),
+          record: async (turn) => void records.push(turn),
+          waitUntil: (promise) => {
+            work = promise;
+          },
+          ...overrides,
+        }),
+      ),
+    );
+    await work;
+    return { events, errors, report: reports[0], record: records[0] };
+  }
+
+  it('reports the model that answered, the bot’s own in fallbackFrom, and the fallback’s provider', async () => {
+    const backup = portGateway('backup', ['Hello from the fallback.'], { provider: 'backup' });
+    const gateway = portGateway('bot', [down]);
+    const fallback = vi.fn(
+      async (): Promise<FallbackTarget> => ({
+        gateway: backup,
+        model: 'backup-model',
+        modelSettings: settled,
+      }),
+    );
+
+    const { events, errors, report, record } = await run({ gateway, fallback });
+
+    expect(events.filter((event) => event.type === 'error')).toEqual([]);
+    expect(events).toContainEqual({
+      type: 'text.delta',
+      messageId: 'id_2',
+      delta: 'Hello from the fallback.',
+    });
+    expect(fallback).toHaveBeenCalledTimes(1);
+    // The fallback's model and settings, none of the bot's, and no fallback of its own.
+    const [moved] = backup.requests;
+    expect(moved?.bot).toMatchObject({ id: 'support', model: 'backup-model' });
+    expect(moved?.bot.modelSettings).toEqual(settled);
+    expect(moved?.fallback).toBeUndefined();
+    expect(report).toMatchObject({
+      outcome: 'completed',
+      model: 'backup-model-2026',
+      fallbackFrom: { model: 'test-model', provider: 'openai' },
+      provider: 'backup',
+      steps: 1,
+    });
+    // The bot's call failed without a charge, and may have been billed.
+    expect(report?.costUsd).toBeUndefined();
+    expect(record?.charged).toEqual({ costUsd: 0.002, costPartial: true });
+    // onError still hears of the bot's own failure.
+    expect(errors.map((error) => error.code)).toEqual(['upstream_error']);
+    expect(errors[0]?.cause).toBe('bot failed.');
+  });
+
+  it('names an adapter’s or a profile’s ID in fallbackFrom', async () => {
+    const backup = portGateway('backup', ['Hello.']);
+    const gateway = portGateway('bot', [down], { provider: 'acme' });
+    const { report } = await run({
+      gateway,
+      fallback: async () => ({ gateway: backup, model: 'backup-model', modelSettings: {} }),
+    });
+    expect(report?.fallbackFrom).toEqual({ model: 'test-model', provider: 'acme' });
+    // OpenAI answered: no provider field.
+    expect(report && 'provider' in report).toBe(false);
+  });
+
+  it('reports the fallback’s model when its call fails too', async () => {
+    const { report } = await run({
+      gateway: portGateway('bot', [down]),
+      fallback: async () => ({
+        gateway: portGateway('backup', [new Error('Down as well.')]),
+        model: 'backup-model',
+        modelSettings: {},
+      }),
+    });
+    expect(report).toMatchObject({
+      model: 'backup-model',
+      fallbackFrom: { model: 'test-model', provider: 'openai' },
+    });
+  });
+
+  it('moves a playground turn too, reported as the console’s', async () => {
+    const backup = portGateway('backup', ['Hello.']);
+    const { report, events } = await run({
+      source: 'console',
+      gateway: portGateway('bot', [down]),
+      fallback: async () => ({ gateway: backup, model: 'backup-model', modelSettings: {} }),
+    });
+    expect(events.some((event) => event.type === 'error')).toBe(false);
+    expect(report).toMatchObject({ source: 'console', model: 'backup-model-2026' });
+    expect(report?.fallbackFrom).toEqual({ model: 'test-model', provider: 'openai' });
+  });
+
+  it('compacts no conversation after a move, which would go to the bot’s own model', async () => {
+    const compact = vi.fn(async () => ({ outcome: 'compacted' as const, usage: COMPLETED.usage }));
+    const backup = portGateway('backup', ['Hello.']);
+    const fallback = async (): Promise<FallbackTarget> => ({
+      gateway: backup,
+      model: 'backup-model',
+      modelSettings: {},
+    });
+
+    const kept = await run({ gateway: portGateway('bot', ['Hi.'], { compact }), fallback });
+    expect(compact).toHaveBeenCalledTimes(1);
+    expect(kept.report?.compaction?.outcome).toBe('compacted');
+
+    const moved = await run({ gateway: portGateway('bot', [down], { compact }), fallback });
+    expect(moved.report?.fallbackFrom).toBeDefined();
+    expect(compact).toHaveBeenCalledTimes(1);
+    expect(moved.report?.compaction).toBeUndefined();
+  });
+
+  it.each<[string, ProtocolEvent['type']]>([
+    ['text', 'text.delta'],
+    ['reasoning', 'reasoning'],
+  ])('never moves once the turn sent %s', async (_, type) => {
+    const fallback = vi.fn(async () => undefined);
+    const gateway = portGateway('bot', [
+      (request) => {
+        request.emit(
+          type === 'reasoning'
+            ? { type: 'reasoning', messageId: request.messageId, state: 'started' }
+            : { type: 'text.delta', messageId: request.messageId, delta: 'Hel' },
+        );
+        return down;
+      },
+    ]);
+    const { events, errors, report } = await run({ gateway, fallback });
+    expect(fallback).not.toHaveBeenCalled();
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'upstream_error' });
+    expect(errors.map((error) => error.code)).toEqual(['upstream_error']);
+    expect(report?.fallbackFrom).toBeUndefined();
+  });
+
+  it('never moves once output checks hold back what the turn sent', async () => {
+    const fallback = vi.fn(async () => undefined);
+    const gateway = portGateway('bot', [
+      (request) => {
+        request.emit({ type: 'text.delta', messageId: request.messageId, delta: 'Hel' });
+        return down;
+      },
+    ]);
+    const checked = { ...moving, guardrails: { ...moving.guardrails, onOutput: () => undefined } };
+    const { events } = await run({ bot: checked, gateway, fallback });
+    expect(fallback).not.toHaveBeenCalled();
+    expect(events.some((event) => event.type === 'text.delta')).toBe(false);
+  });
+
+  it('ends with the bot’s own error when the fallback is none, as for a bot without one', async () => {
+    const { events, errors, report } = await run({
+      gateway: portGateway('bot', [down]),
+      fallback: async () => undefined,
+    });
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'upstream_error' });
+    expect(errors.map((error) => error.code)).toEqual(['upstream_error']);
+    expect(report?.fallbackFrom).toBeUndefined();
+    expect(report?.model).toBe('test-model');
+  });
+
+  it('reports a fallback that can’t be had in askdare’s words, and ends with the bot’s error', async () => {
+    const unavailable = new GatewayUnavailableError(
+      '[askdare] The fallback resolver failed for bot "support".',
+      { status: 'fail', title: 'The fallback resolver failed for this bot.' },
+    );
+    const marked = Object.assign(new Error('sk-proj-marked'), { name: 'LookupError' });
+    for (const [thrown, expected] of [
+      [unavailable, unavailable],
+      [marked, 'The fallback model could not be had: LookupError.'],
+    ] as const) {
+      const { events, errors } = await run({
+        gateway: portGateway('bot', [down]),
+        fallback: async () => {
+          throw thrown;
+        },
+      });
+      expect(events.at(-1)).toMatchObject({ type: 'error', code: 'upstream_error' });
+      const [reported, ended] = errors;
+      if (typeof expected === 'string') {
+        expect(reported?.code).toBe('internal_error');
+        expect(reported?.message).toBe(expected);
+        expect(JSON.stringify(errors.map((error) => [error.message, error.cause]))).not.toContain(
+          'sk-proj',
+        );
+      } else {
+        expect(reported).toBe(expected);
+      }
+      expect(ended?.code).toBe('upstream_error');
+    }
+  });
+
+  it('reports a fallback port that can’t be made, and one that refuses the conversation', async () => {
+    const broken = portGateway('backup', ['Hello.'], {
+      turnPort: () => {
+        throw new AskdareError('bot_unavailable', { cause: 'Backup has no such model.' });
+      },
+    });
+    const refusing = portGateway('backup', ['Hello.'], {
+      turnPort: (request) => ({
+        ...scriptedPort(request, 'backup', ['Hello.']),
+        accept: () => {
+          throw new AskdareError('bot_unavailable', { cause: 'Backup can’t continue it.' });
+        },
+      }),
+    });
+    const made = await run({
+      gateway: portGateway('bot', [down]),
+      fallback: async () => ({ gateway: broken, model: 'backup-model', modelSettings: {} }),
+    });
+    expect(made.errors.map((error) => [error.code, error.message])).toEqual([
+      ['internal_error', 'The fallback model could not be had: AskdareError.'],
+      ['upstream_error', 'The assistant is temporarily unavailable. Please try again.'],
+    ]);
+
+    const refused = await run({
+      gateway: portGateway('bot', [down]),
+      fallback: async () => ({ gateway: refusing, model: 'backup-model', modelSettings: {} }),
+    });
+    expect(refused.events.at(-1)).toMatchObject({ type: 'error', code: 'upstream_error' });
+    const [said] = refused.errors;
+    expect(said?.code).toBe('bot_unavailable');
+    expect(said?.cause).toBe(
+      '[askdare] The fallback model of bot "support" can\'t continue this conversation.',
+    );
+    expect(refused.report?.fallbackFrom).toBeUndefined();
   });
 });

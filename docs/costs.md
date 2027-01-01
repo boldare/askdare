@@ -14,7 +14,7 @@ Prices change often, so this page counts tokens, seconds and files. To turn them
 | Attachments | Images and PDF pages as input tokens, when they are sent | The token budgets, plus upload limits |
 | Voice input | Transcription, per minute of audio (some models bill by tokens instead) | Daily speech budgets in seconds |
 | Moderation | Nothing extra today: OpenAI's moderation endpoint is free. Each checked message adds one call and its latency | Only bots with `moderation` make the call |
-| `askdare doctor` | A 16-token response, plus one second of transcription for bots with voice, per bot and run | 3 runs a minute for the whole app |
+| `askdare doctor` | A 16-token response, plus one second of transcription for bots with voice, per bot and run. One free moderation request more for each bot that uses `services.moderation` | 3 runs a minute for the whole app |
 
 ## The worst case under the default limits
 
@@ -25,7 +25,7 @@ These defaults bound spending. All of them can be changed in `limits` ([Configur
 | `dailyTokens` | 2,000,000 input plus output tokens (cached input counts as a tenth) | bot, per UTC day |
 | `dailyTokensPerIp` | 200,000 input plus output tokens (cached input counts as a tenth) | client IP and bot, per UTC day |
 | `globalDailyTokens` (in `createChatHandler`) | none | all bots, per UTC day |
-| `maxOutputTokens` | 1,024 | model call |
+| `maxOutputTokens` | 1,024, and 4,096 on Claude through `@boldare/askdare-anthropic` except on a turn's last step | model call |
 | `maxSteps` | 5 model calls | message |
 | `maxInputChars` | 4,000 characters | message |
 | `maxTurns` | 50 messages | conversation |
@@ -91,12 +91,14 @@ The budgets are checked before each message. A few things let the real number en
   ```text
   one call = input tokens of the last model call of the previous message
            + characters of the instructions, message and page context / 2
-           + maxOutputTokens
+           + what the call can write
            + tokens of the attached files
            + maxResults × 800 (with a knowledge base)
   ```
 
-  The first call is reserved before the message starts. A bot with tools reserves one more call before each round of tool calls; when a budget can't hold it, the model answers without tools instead. When the message ends, the reservations are replaced by the real usage. Tool results and the model's own earlier output in the same message aren't in the estimate, so the counter can end slightly above the budget; the next message is then refused.
+  What the call can write is the bot's `limits.maxOutputTokens` when the bot sets it. Otherwise it is 1,024 on OpenAI and OpenRouter, and the adapter's default on a model adapter: 4,096 on Claude through [`@boldare/askdare-anthropic`](../packages/askdare-anthropic). On step `limits.maxSteps`, always a turn's last, it is `maxOutputTokens`, 1,024 unless the bot sets it.
+
+  The first call is reserved before the message starts. A bot with tools reserves one more call before each round of tool calls; when a budget can't hold it, the model answers without tools instead. A turn that moves to a [fallback model](providers.md#a-fallback-model) reserves one more call before the fallback's first one, for what the fallback's model can write. When that is more than the bot's own model writes, the call already held for the next step is raised by the difference. When a budget can't hold the fallback's reservation, the turn ends with the bot's own error. When the message ends, the reservations are replaced by the real usage. Tool results and the model's own earlier output in the same message aren't in the estimate, so the counter can end slightly above the budget; the next message is then refused.
 - **A message that fails, or is cut off by `turnTimeoutMs`, stays charged at its estimate,** whatever it really cost.
 - **Dictations in progress** can go over the day's speech budget once, before further dictation is blocked.
 - **The budgets count tokens only.** File search call fees, vector store storage, file storage, `doctor` runs and `kb sync` are not in them.
@@ -141,6 +143,8 @@ The report holds pseudonyms, never message text. A turn that breaks off mid-answ
 
 On [OpenRouter](providers.md#costs), the report also has `costUsd`, what the turn was charged, so there is nothing to multiply.
 
+When more than one model ran in a turn, such as a Claude model that declined and the one Anthropic handed the answer to (`refusalFallback` in [`@boldare/askdare-anthropic`](../packages/askdare-anthropic#another-try-after-a-refusal)), the report also has `usageByModel`: each model's tokens, which sum to `usage`. Price each part at its own model, not all of `usage` at `model`, which names only the model that answered.
+
 ## Choosing a model
 
 The model decides most of the bill, which is why askdare never picks one for you.
@@ -152,10 +156,11 @@ The model decides most of the bill, which is why askdare never picks one for you
 
 ## `maxOutputTokens` and reasoning
 
-`limits.maxOutputTokens` (default 1,024) caps each model call's output, reasoning included.
+`limits.maxOutputTokens` (askdare's default is 1,024) caps each model call's output, reasoning included.
 
 - Raising it raises the most a single call can cost, and the reservation of every message.
 - Lowering it too far cuts answers off. With a reasoning model, the reasoning can use up the whole limit before any visible text: OpenAI still bills the input and reasoning tokens, and the visitor gets an empty or cut-off answer. Raise it with the reasoning effort: `doctor` warns at `high` or above with less than 4,096.
+- **On Claude** through [`@boldare/askdare-anthropic`](../packages/askdare-anthropic), a bot without a limit of its own gets 4,096 tokens per call, thinking included, and 1,024 on a turn's last step. askdare reserves what each call may write: 4,096 output tokens for each call before step `limits.maxSteps`, and 1,024 for that step. When the message ends, the real usage replaces the reservations.
 
 ## Long conversations
 
@@ -211,7 +216,20 @@ The extra call counts against `maxSteps` and the budgets like a tool round: askd
 - **The visitor's "Talk to a person" button and sending a form run no model call.**
 - **A model that hands over or shows a form before answering** takes one more call, like any tool round. See [Handoff to a person](handoff.md#costs) and [Forms and leads](forms.md#costs).
 - **Live chat runs no model call** while a person is asked or writing: the visitor's messages go to your team, not to the model, and count against `handoff.live.limits`, not the token budgets. What both sides write is added to the conversation's size, at 2 characters a token, so the bot's next turn reserves it before the model reads it, up to three quarters of each daily budget.
-- **Polling `POST /live`** costs one store read about every 3 seconds per open chat while it's waiting or live and the page is visible, 15 seconds after a quiet minute: one indexed query (Postgres), a map lookup (memory) or one `GET` with no tokens (OpenAI Conversations), plus a function invocation on serverless hosts.
+- **Polling `POST /live`** costs a function invocation on serverless hosts and two store reads, the conversation and its newest page, about every 3 seconds per open chat while it's waiting or live and the page is visible, 15 seconds after a quiet minute. Each store read is one indexed query (Postgres), a map lookup (memory) or one `GET` with no tokens (OpenAI Conversations).
+- **With `handoff.live.join`,** the chat also reads `POST /live` before any chat, to notice a colleague who joined: at the default `checkSeconds` of 15, 4 reads a minute per visible chat for 10 minutes after the last message, about 40 after each message, with two store reads each. 100 visible chats make 400 reads and 800 store reads a minute. On OpenAI Conversations they use no tokens but count toward the project's request limit, so a busy site does better with its own conversation store, or with `checkSeconds: false`.
+- **Live chat in the admin console** (`admin.console.live`, [In the admin console](handoff.md#in-the-admin-console)) runs no model call either. Its cost is polls and store reads:
+
+  | What | How often | Reads and writes |
+  | --- | --- | --- |
+  | The console's poll | Per open console, every 15 seconds, or every `checkSeconds` (5 by default) while a chat is open in the Live view. Each poll is a function invocation on serverless hosts | The list: one query on Postgres, one script with one `HGETALL` on Upstash (about 2 billed commands), nothing on memory |
+  | An open chat | Each poll while a chat is open in the Live view | Two conversation-store reads more |
+  | Chats past their timeout | Each poll | At most five read again from the conversation store |
+  | **Taking chats** | Once a minute per open console while it is on | One admin store write |
+  | A visitor's request, for a bot the console answers | Each press and each model handoff, again when a handoff form is sent, and once per turn for a bot with `handoff.unavailable.hide` | One admin store read of who takes chats |
+  | `settings` | Every 30 seconds per instance, with them on | One admin store read |
+
+  As an estimate: one console open 8 hours a day for 22 days makes about 127,000 polls a month with a chat open at `checkSeconds: 5`, or about 42,000 at 15 seconds. On Upstash that is about 253,000 or 85,000 commands for the list. On OpenAI Conversations the open chat's reads use no tokens, but count toward the project's request limit.
 - **After a live chat,** the model reads what the person and the visitor wrote as context, at normal input cost, so long live chats grow each later turn's input. However long it was, the conversation's history brings a turn's reservation to three quarters of each daily budget at most, by that budget's own size (150,000 tokens of the default `dailyTokensPerIp`), so the bot can answer again while no more than a quarter of the day's budget is used: on the same day, or on the next UTC day before others at the same address, or for the same bot, used more. Two consequences: the real usage of such a turn can pass the budget that capped it, one such turn at a time, and stops the later ones that day; and a bot that then calls a tool may have no budget left for the next model call, and answers without it. Item stores compact it as any long conversation ([Long conversations and compaction](#long-conversations-and-compaction)).
 - **Suggest `handoff.limits.perConversation: 2` for live bots,** so a visitor whose chat was missed can ask again later; each request costs a person's attention, not tokens.
 

@@ -5,8 +5,9 @@ import type { ConversationStore, StoredItem } from './conversations/port';
 import type { KnowledgeIndex } from './knowledge/port';
 import type { DoctorCheck } from './protocol/doctor';
 import type { MessageEndReason, ProtocolEvent } from './protocol/events';
-import type { HandoffForm, HandoffState } from './protocol/handoff';
+import type { HandoffForm, HandoffState, HandoffWords } from './protocol/handoff';
 import type { ToolUi } from './protocol/tool-ui';
+import type { TurnFallback, TurnPort } from './turn/port';
 
 export interface TokenUsage {
   readonly inputTokens: number;
@@ -32,6 +33,11 @@ export interface StepRecord {
   readonly costPartial?: true | undefined;
   /** Another provider reported no usage that can be true: `usage` is zero, not what was used. */
   readonly usageMissing?: true | undefined;
+  /**
+   * `usage` per model, for a call the provider ran on more than one model: `model` answered, and
+   * the parts sum to `usage`. Absent for a call on one model.
+   */
+  readonly byModel?: readonly { readonly model: string; readonly usage: TokenUsage }[] | undefined;
 }
 
 /**
@@ -154,10 +160,12 @@ export interface TurnRequest {
   readonly signal: AbortSignal;
   readonly emit: (event: ProtocolEvent) => void;
   /**
-   * Holds the budget for one more model call before a round of tool calls. False when it can't:
-   * the step then answers without tools. Absent means every call is covered.
+   * Holds the budget for one more model call before a round of tool calls. `maxOutputTokens` is
+   * what that call can write. At a move to a fallback model, it also includes what the fallback
+   * may write beyond the calls already held. False when it can't: the step then answers without
+   * tools. Absent means every call is covered.
    */
-  readonly reserveCall?: (() => Promise<boolean>) | undefined;
+  readonly reserveCall?: ((maxOutputTokens: number) => Promise<boolean>) | undefined;
   /** Called as each model call starts: one without its `onStep` may have been billed all the same. */
   readonly onModelCall?: (() => void) | undefined;
   /** Called after each model call, so a turn that fails later still reports what it spent. */
@@ -209,6 +217,19 @@ export interface TurnRequest {
    * chat or the console.
    */
   readonly observe?: TurnObserver | undefined;
+  /**
+   * The model the turn moves to when its first call fails for a while (ADR-0047, decision 10).
+   * Absent: the turn ends with that failure. Never set for eval.
+   */
+  readonly fallback?: TurnFallback | undefined;
+}
+
+/** A bot's fallback model as the handler resolved it (ADR-0047, decision 10). */
+export interface FallbackTarget {
+  readonly gateway: ModelGateway;
+  readonly model: string;
+  /** The fallback's own settings: the bot's never carry over. */
+  readonly modelSettings: ModelSettings;
 }
 
 /** A stored call of a tool that needs approval. */
@@ -262,11 +283,23 @@ export interface TurnObserver {
 /** What a turn needs to run the model's handoff: the server decides everything else. */
 export interface TurnHandoff {
   readonly offered: boolean;
-  /** Takes the call's raw arguments; never throws: a failure is a state. */
-  run(call: {
-    readonly callId: string;
-    readonly arguments: string;
-  }): Promise<{ readonly state: HandoffState; readonly form?: HandoffForm | undefined }>;
+  /**
+   * True when the check beside the turn has answered that nobody is available, for a bot with
+   * `handoff.unavailable.hide: true` (ADR-0056). Read once, before the turn's first model call:
+   * then no step offers the tool, and the instructions say why. Not read when `offered` is false:
+   * a conversation without handoffs left gets no sentence, and a call hears `limited`.
+   */
+  readonly hidden?: (() => boolean) | undefined;
+  /**
+   * Takes the call's raw arguments; never throws: a failure is a state. While nobody is available,
+   * the result may carry the site's `message` and `link` (ADR-0056).
+   */
+  run(call: { readonly callId: string; readonly arguments: string }): Promise<
+    {
+      readonly state: HandoffState;
+      readonly form?: HandoffForm | undefined;
+    } & HandoffWords
+  >;
 }
 
 export interface TurnResult {
@@ -441,6 +474,12 @@ export interface DiagnoseRequest {
   readonly webSearch?: boolean | undefined;
 }
 
+/** What `askdare doctor` checks of a service that `services` names (ADR-0047, decision 6). */
+export interface ServiceDiagnoseRequest {
+  readonly transcriptionModel?: string | undefined;
+  readonly moderationModel?: string | undefined;
+}
+
 /** What an eval fingerprint hashes of one prompt version in one language (ADR-0035, as built in 0.9-e1). */
 export interface EvalInputsRequest {
   /** The bot as a turn sees it: tools with `load` already loaded. */
@@ -462,12 +501,21 @@ export interface VectorStoreFile {
 
 /**
  * Everything the server needs from the model provider. The OpenAI implementation lives in
- * `src/openai/`; nothing else may depend on the `openai` package (ADR-0002). Conversations live
- * in a `ConversationStore` (ADR-0024).
+ * `src/openai/`. Nothing else may depend on the `openai` package (ADR-0002). Conversations live
+ * in a `ConversationStore` (ADR-0024). The turn loop lives in `src/turn/`, and the OpenAI
+ * implementation runs it through an internal port (ADR-0047, decision 1).
  */
 export interface ModelGateway {
-  /** The provider profile's ID, such as `openrouter`; absent on OpenAI (ADR-0042). */
+  /**
+   * The ID of a provider profile, such as `openrouter`, or of an adapter, for reports (ADR-0042,
+   * ADR-0047). Absent on OpenAI.
+   */
   readonly provider?: string | undefined;
+  /**
+   * What a call writes at most when the bot sets no limit and the call isn't the turn's last. Absent
+   * on OpenAI and OpenRouter, which send `limits.maxOutputTokens` on every call.
+   */
+  readonly defaultMaxOutputTokens?: number | undefined;
   /** Stores a visitor's file as model input and returns its ID. Files expire after 30 days. */
   uploadFile(upload: UploadRequest): Promise<string>;
   /** Deletes visitors' files, such as those of a deleted conversation. Best effort. */
@@ -475,6 +523,11 @@ export interface ModelGateway {
   /** Turns recorded speech into text. Nothing is stored. */
   transcribe(request: TranscriptionRequest): Promise<TranscriptionResult>;
   runTurn(request: TurnRequest): Promise<TurnResult>;
+  /**
+   * The port `runTurn` runs a turn through, so another turn's loop can move to this gateway's model
+   * (ADR-0047, decision 10). Absent: no turn moves here.
+   */
+  turnPort?(request: TurnRequest): TurnPort;
   /**
    * Summarises a conversation in an item store into one compaction item, after a turn and off the
    * visitor's path (ADR-0029). Absent: conversations are never compacted.
@@ -503,4 +556,9 @@ export interface ModelGateway {
   }): Promise<readonly VectorStoreFile[]>;
   /** Small live requests that show whether the key, model and stores work (`askdare doctor`). */
   diagnose(request: DiagnoseRequest): Promise<readonly DoctorCheck[]>;
+  /**
+   * The same for a gateway that serves `services`: the models it transcribes or moderates with.
+   * Absent: the provider serves neither.
+   */
+  diagnoseService?(request: ServiceDiagnoseRequest): Promise<readonly DoctorCheck[]>;
 }

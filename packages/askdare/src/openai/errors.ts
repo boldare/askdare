@@ -5,9 +5,16 @@ import {
   APIUserAbortError,
   NotFoundError,
 } from 'openai';
+import { isBillingCode } from '../billing';
 import { MODEL_SETTING_REJECTED } from '../bot/model-settings';
 import { conversationGone } from '../conversations/owner';
-import { AskdareError, loggableMessage, TurnAbortedError } from '../errors';
+import {
+  AskdareError,
+  conversationTooLong,
+  loggableMessage,
+  plainName,
+  TurnAbortedError,
+} from '../errors';
 import { FLEX_UNAVAILABLE } from '../protocol/eval';
 import { flexUnavailable, rejectedSetting, serviceTierRejected } from './model-settings';
 import type { ProviderProfile, UpstreamFailure } from './profiles/profile';
@@ -52,10 +59,6 @@ export function missingFileError(error: unknown): readonly string[] | undefined 
   return named === undefined ? [] : named.split(',').flatMap((id) => id.trim() || []);
 }
 
-/** An error's type, code or field, unless it isn't the plain name it should be. */
-export const plainName = (value: string | undefined): string | undefined =>
-  value !== undefined && /^[\w.:-]{1,64}$/.test(value) ? value : undefined;
-
 /** An SDK error as a profile's classifier reads it; `flattenError` put the extra fields there. */
 export function failureOf(error: APIError): UpstreamFailure {
   const {
@@ -75,6 +78,55 @@ export function failureOf(error: APIError): UpstreamFailure {
     field: typeof param === 'string' && !/^input\b/.test(param) ? plainName(param) : undefined,
     ...(contentBlocked === true ? { contentBlocked } : {}),
   };
+}
+
+/** What a classified failure's cause is named, so a temporary one can be told apart (`isTemporary`). */
+const PROVIDER_ERROR = 'ProviderError';
+
+/** The codes of a failure inside OpenAI's stream that passes by itself (`ResponseError.code`). */
+const TEMPORARY_STREAM_CODES: ReadonlySet<unknown> = new Set([
+  'server_error',
+  'rate_limit_exceeded',
+]);
+
+/** Refusals a profile's classifier calls temporary for now (ADR-0042, decision 5). */
+const REFUSALS: ReadonlySet<unknown> = new Set(['refusal', 'content_policy_violation']);
+
+const codeOf = (cause: unknown): unknown =>
+  typeof cause === 'object' && cause !== null ? (cause as { code?: unknown }).code : undefined;
+
+/**
+ * Whether a model call failed for a while, so another model may answer the turn (ADR-0047,
+ * decision 10). Always for a lost connection, the SDK's own timeout included. On OpenAI, also for
+ * 408, 429 and 5xx without a billing code, and for a server error or rate limit inside the stream.
+ * With a profile, also for what its classifier calls temporary, refusals excepted.
+ */
+export function isTemporary(error: unknown, profile?: ProviderProfile): boolean {
+  if (error instanceof APIConnectionError) return true;
+  if (profile) {
+    const failure = fromOpenAIError(error, false, undefined, profile);
+    const cause = failure instanceof AskdareError ? failure.cause : undefined;
+    // Only what the classifier made, not askdare's own error for a stream that stopped early.
+    return (
+      failure instanceof AskdareError &&
+      failure.code === 'upstream_error' &&
+      cause instanceof Error &&
+      cause.name === PROVIDER_ERROR &&
+      !REFUSALS.has(codeOf(cause))
+    );
+  }
+  if (error instanceof APIError) {
+    const status = error.status ?? 0;
+    return (
+      (status === 408 || status === 429 || status >= 500) &&
+      !isBillingCode(error.code ?? error.type)
+    );
+  }
+  return (
+    error instanceof AskdareError &&
+    error.code === 'upstream_error' &&
+    TEMPORARY_STREAM_CODES.has(codeOf(error.cause))
+  );
 }
 
 /** A `response.failed` event, or an `error` one, as a profile's classifier reads it. */
@@ -112,7 +164,7 @@ export function fromFailure(
       `${profile.label} failed the request${said ? ` (${said})` : ''}.${hint ? ` ${hint}` : ''}`,
     ),
     {
-      name: 'ProviderError',
+      name: PROVIDER_ERROR,
       status,
       code,
       requestId: details.requestId ?? undefined,
@@ -132,15 +184,6 @@ export function fromFailure(
         ...(details.retryAfterMs === undefined ? {} : { retryAfterMs: details.retryAfterMs }),
       });
   }
-}
-
-/** The conversation outgrew the model's context window: only a new conversation helps. */
-function conversationTooLong(cause: Error): AskdareError {
-  return new AskdareError('invalid_input', {
-    message: 'This conversation is too long. Please start a new one.',
-    key: 'error.conversationTooLong',
-    cause,
-  });
 }
 
 /**
@@ -176,6 +219,14 @@ export function fromOpenAIError(
       requestId: error.requestID,
       retryAfterMs: retryAfterMs(error.headers),
     });
+  }
+  // Only clients made by openai() refuse redirects, so only they see one (ADR-0047, decision 7).
+  if (error instanceof APIError && Math.floor((error.status ?? 0) / 100) === 3) {
+    const cause = Object.assign(redacted(error), {
+      advice:
+        "OpenAI's address answered with a redirect, which askdare doesn't follow: it would send the conversation somewhere else. Check baseURL in openai().",
+    });
+    return new AskdareError('bot_unavailable', { cause });
   }
   if (error instanceof NotFoundError) {
     // Verified live (spike S1): a misconfigured model answers 404 `model_not_found`, a deleted

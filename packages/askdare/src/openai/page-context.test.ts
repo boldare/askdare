@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { PAGE_CONTEXT_MARKER, pageContextPart } from './page-context';
+import { PAGE_CONTEXT_MARKER } from '../conversations/page-context';
+import { pageContextPart } from './page-context';
 
 const textOf = (context: string): string => {
   const part = pageContextPart(context);

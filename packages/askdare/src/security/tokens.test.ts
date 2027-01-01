@@ -1,4 +1,9 @@
-import { EncryptJWT } from 'jose';
+import {
+  type CompactJWEHeaderParameters,
+  decodeProtectedHeader,
+  EncryptJWT,
+  jwtDecrypt,
+} from 'jose';
 import { describe, expect, it } from 'vitest';
 import { createTokenService, newVisitorId } from './tokens';
 
@@ -389,6 +394,136 @@ describe('admin session tokens (ADR-0034, decision 5)', () => {
   });
 });
 
+describe('admin sessions that renew (ADR-0055, decision 4)', () => {
+  const START = 1_900_000_000;
+
+  /** The key the service seals with, derived from the secret as the service derives it. */
+  async function sealingKey(): Promise<Uint8Array> {
+    const encoder = new TextEncoder();
+    const material = await crypto.subtle.importKey('raw', encoder.encode(SECRET), 'HKDF', false, [
+      'deriveBits',
+    ]);
+    const info = encoder.encode('askdare token encryption v1');
+    const salt = encoder.encode('askdare');
+    return new Uint8Array(
+      await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, material, 256),
+    );
+  }
+
+  const claimsOf = async (token: string, at: number) =>
+    (await jwtDecrypt(token, await sealingKey(), { currentDate: new Date(at * 1000) })).payload;
+
+  /** An admin token of the service with other claims, sealed as the service seals one. */
+  async function adminToken(claims: Record<string, unknown>) {
+    const service = await createTokenService({ secret: SECRET, now: () => START });
+    const { token } = await service.issueAdmin({
+      subject: 'secret',
+      fingerprint: 'f',
+      role: 'owner',
+    });
+    const { iat: _iat, exp: _exp, ...kept } = await claimsOf(token, START);
+    return new EncryptJWT({ ...kept, ...claims })
+      .setProtectedHeader(decodeProtectedHeader(token) as CompactJWEHeaderParameters)
+      .setIssuedAt(START)
+      .setExpirationTime(START + 900)
+      .encrypt(await sealingKey());
+  }
+
+  it('reads a token sealed as the service seals one', async () => {
+    const tokens = await createTokenService({ secret: SECRET, now: () => START + 10 });
+    expect(await tokens.verifyAdmin(await adminToken({}))).toMatchObject({
+      subject: 'secret',
+      startedAt: START,
+    });
+  });
+
+  it('writes the start and the name, and reads them back', async () => {
+    let clock = START;
+    const tokens = await createTokenService({ secret: SECRET, now: () => clock });
+    const issued = await tokens.issueAdmin({
+      subject: 'user:a',
+      fingerprint: 'f',
+      role: 'reviewer',
+      name: 'Anna Kowalska',
+    });
+    expect(issued.grant).toMatchObject({ startedAt: START, name: 'Anna Kowalska' });
+    expect(issued.token).not.toContain('Anna');
+    expect(await tokens.verifyAdmin(issued.token)).toMatchObject({
+      startedAt: START,
+      name: 'Anna Kowalska',
+    });
+    const claims = await claimsOf(issued.token, START);
+    expect(claims).toMatchObject({ ast: START, anm: 'Anna Kowalska' });
+    clock += 60;
+    const nameless = await tokens.issueAdmin({
+      subject: 'secret',
+      fingerprint: 'f',
+      role: 'owner',
+    });
+    expect(await claimsOf(nameless.token, clock)).not.toHaveProperty('anm');
+    expect(await tokens.verifyAdmin(nameless.token)).not.toHaveProperty('name');
+  });
+
+  it('starts a token without a start when it was issued', async () => {
+    const tokens = await createTokenService({ secret: SECRET, now: () => START + 10 });
+    const verified = await tokens.verifyAdmin(await adminToken({ ast: undefined }));
+    expect(verified.startedAt).toBe(START);
+  });
+
+  it('refuses a start after the issue, or not a whole number, and a name personName would change', async () => {
+    const tokens = await createTokenService({ secret: SECRET, now: () => START + 10 });
+    for (const claims of [
+      { ast: START + 1 },
+      { ast: START - 0.5 },
+      { ast: String(START) },
+      { anm: 'Anna <b>' },
+      { anm: 'Anna\nKowalska' },
+      { anm: '' },
+      { anm: 42 },
+    ]) {
+      await expect(
+        tokens.verifyAdmin(await adminToken(claims)),
+        JSON.stringify(claims),
+      ).rejects.toMatchObject({
+        code: 'unauthorized',
+      });
+    }
+    expect((await tokens.verifyAdmin(await adminToken({ ast: START - 60 }))).startedAt).toBe(
+      START - 60,
+    );
+  });
+
+  it('renews with every field of the grant, for 15 minutes at most and never past the end', async () => {
+    let clock = START;
+    const tokens = await createTokenService({ secret: SECRET, now: () => clock });
+    const issued = await tokens.issueAdmin({
+      subject: 'user:a',
+      fingerprint: 'f',
+      role: 'reviewer',
+      bots: ['support'],
+      name: 'Anna',
+    });
+    clock += 600;
+    const renewed = await tokens.renewAdmin(issued.grant, START + 8 * 3600);
+    expect(renewed.expiresAt).toBe(clock + 900);
+    expect(await tokens.verifyAdmin(renewed.token)).toEqual({
+      ...issued.grant,
+      expiresAt: clock + 900,
+    });
+    // Close to the end, the token ends with the session.
+    clock = START + 8 * 3600 - 60;
+    const last = await tokens.renewAdmin(issued.grant, START + 8 * 3600);
+    expect(last.expiresAt).toBe(START + 8 * 3600);
+    clock = START + 8 * 3600;
+    await expect(tokens.renewAdmin(issued.grant, START + 8 * 3600)).rejects.toMatchObject({
+      code: 'session_expired',
+    });
+    await expect(tokens.verifyAdmin(last.token)).rejects.toMatchObject({
+      code: 'session_expired',
+    });
+  });
+});
+
 describe('newVisitorId', () => {
   it('produces unique, unguessable identifiers in the accepted format', () => {
     const ids = new Set(Array.from({ length: 100 }, newVisitorId));
@@ -473,6 +608,65 @@ describe('prompt versions in grants (ADR-0039, decision 2)', () => {
     for (const { token } of [resume, feedback, form]) {
       expect(readable(token)).not.toContain('shorter');
     }
+  });
+
+  it("seals a missed chat's request in a form handle, absent when unset (ADR-0056)", async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const missed = `ho_${'c3'.repeat(16)}`;
+    const grant = {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      callId: `hm_${'d4'.repeat(16)}`,
+      form: 'note',
+      purpose: 'message',
+      locale: 'pl',
+      handoff: {
+        id: `ho_${'e5'.repeat(16)}`,
+        reason: 'cannot_help',
+        trigger: 'model',
+        missed,
+      },
+    } as const;
+    const sealed = await tokens.issueForm('support', grant);
+    expect(await tokens.verifyForm(sealed.token, 'support')).toEqual(grant);
+    expect(readable(sealed.token)).not.toContain(missed);
+    const { missed: _missed, ...plain } = grant.handoff;
+    const without = await tokens.issueForm('support', { ...grant, handoff: plain });
+    const read = await tokens.verifyForm(without.token, 'support');
+    expect(read.handoff).toEqual(plain);
+    expect(read.handoff).not.toHaveProperty('missed');
+    for (const bad of ['ho_short', `hv_${'0'.repeat(32)}`, `ho_${'A'.repeat(32)}`]) {
+      const refused = await tokens.issueForm('support', {
+        ...grant,
+        handoff: { ...grant.handoff, missed: bad },
+      });
+      await expect(tokens.verifyForm(refused.token, 'support'), bad).rejects.toMatchObject({
+        code: 'not_found',
+      });
+    }
+  });
+
+  it("refuses a lead form's handle that carries a missed chat's request (ADR-0056)", async () => {
+    const tokens = await createTokenService({ secret: SECRET });
+    const lead = {
+      visitorId: VISITOR,
+      conversationId: CONVERSATION,
+      callId: 'call_1',
+      form: 'contact',
+      purpose: 'lead',
+      locale: 'en',
+    } as const;
+    const handoff = { id: `ho_${'e5'.repeat(16)}`, reason: 'sales', trigger: 'model' } as const;
+    // The handoff's other claims are ignored on a lead's handle, so only `missed` refuses it.
+    const plain = await tokens.issueForm('support', { ...lead, handoff });
+    await expect(tokens.verifyForm(plain.token, 'support')).resolves.toEqual(lead);
+    const carrying = await tokens.issueForm('support', {
+      ...lead,
+      handoff: { ...handoff, missed: `ho_${'c3'.repeat(16)}` },
+    });
+    await expect(tokens.verifyForm(carrying.token, 'support')).rejects.toMatchObject({
+      code: 'not_found',
+    });
   });
 
   it('reads a handle sealed before 0.8 as having no version', async () => {

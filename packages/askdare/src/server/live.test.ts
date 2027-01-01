@@ -112,6 +112,7 @@ function makeHandler(bots: readonly Bot[], extra: Partial<HandlerConfig> = {}): 
     onError: () => {},
   });
   return createRequestHandler({
+    openaiFiles: () => gateway,
     bots,
     basePath: '/api/chat',
     assets,
@@ -502,13 +503,47 @@ onEachStore('a live chat', () => {
         citations: [],
         attachments: 0,
         author: 'person',
+        at: expect.any(Number),
       },
     ]);
+    // The same time as in the history (ADR-0058), from the store's own clock.
+    const stored = (await history(handler, visitor)).messages.find(
+      (message) => message.id === next.messages[0]?.id,
+    );
+    expect(stored?.at).toBeGreaterThan(0);
+    expect(stored?.at).toBe(next.messages[0]?.at);
     // Nothing new after its own cursor.
     expect((await read(handler, visitor, { after: next.after ?? '' })).messages).toEqual([]);
     // Without a cursor: the messages of the current chat.
     expect((await read(handler, visitor)).messages).toHaveLength(1);
     expectNoValues(PERSON_TEXT, PERSON_NAME);
+  });
+
+  it.each([
+    ["has none, as OpenAI's", 0],
+    ['is not a whole number', 1.5],
+    ['is later than a Date holds', 8.64e15 + 1],
+  ])("gives a person's message no time when the store's %s", async (_, at) => {
+    const memory = conversations;
+    conversations = {
+      ...memory,
+      page: async (id, options) => {
+        const page = await memory.page(id, options);
+        return { ...page, items: page.items.map((item) => ({ ...item, at })) };
+      },
+    };
+    const handler = makeHandler([define()]);
+    const visitor = await waiting(handler);
+    const first = await read(handler, visitor);
+    await inbound(handler, [
+      { kind: 'message', ref: visitor.ref, id: 'Ev1', text: PERSON_TEXT, name: PERSON_NAME },
+    ]);
+    const next = await read(handler, visitor, { after: first.after ?? '' });
+    expect(next.messages).toHaveLength(1);
+    expect(next.messages[0]).not.toHaveProperty('at');
+    expect((await history(handler, visitor)).messages.some((message) => 'at' in message)).toBe(
+      false,
+    );
   });
 
   it("shows the person's name only with names on, cleaned to plain text", async () => {
@@ -1637,8 +1672,9 @@ describe('the token reservation after a live chat', () => {
 
 describe("the bot's input checks on the visitor's live messages", () => {
   const sent = () => channel.calls.flatMap((call) => (call.kind === 'send' ? [call.text] : []));
+  /** What the conversation keeps, without the items' random IDs, which can hold any digits. */
   const stored = async (visitor: Visitor): Promise<string> =>
-    JSON.stringify(await everything(visitor.conversationId));
+    JSON.stringify((await everything(visitor.conversationId)).map(({ id: _id, ...item }) => item));
   /** The fake gateway with moderation, which flags what `flag` matches. */
   const moderated = (flag: RegExp, seen: string[][] = []) => ({
     gateway: (): ModelGateway => ({
@@ -1886,7 +1922,8 @@ describe("the bot's input checks on the visitor's live messages", () => {
       await settled();
       expect(sent()).toEqual(['My card is [card]']);
       expect(await stored(visitor)).toContain('My card is [card]');
-      expect(await stored(visitor)).not.toContain('4111');
+      // With its words: the digits alone can turn up in an ID or a time.
+      expect(await stored(visitor)).not.toContain('card is 4111');
       expect(errors).toEqual([]);
       expect((await read(makeHandler([define()]), visitor)).state).toBe('waiting');
     },

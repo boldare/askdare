@@ -28,6 +28,10 @@ export const APPROVAL_OUTPUTS = {
   unavailable: '{"status":"approval_unavailable"}',
 } as const;
 
+/** Ends the description of a tool that needs approval (ADR-0038, decision 4). */
+export const APPROVAL_SENTENCE =
+  'The visitor approves each call in the chat before it runs; the output says whether they did.';
+
 /** Whether a stored output is one of askdare's own for a call that waited for approval. */
 export function isApprovalOutput(output: string): boolean {
   return (Object.values(APPROVAL_OUTPUTS) as string[]).includes(output);

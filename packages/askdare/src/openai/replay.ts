@@ -7,7 +7,8 @@ import type {
 import type { Bot } from '../bot/define-bot';
 import { newItemId } from '../conversations/items';
 import type { CompactionModel, StoredItem, StoredPart } from '../conversations/port';
-import { type CitationContext, textCitations, withConsulted } from './citations';
+import { withConsulted } from '../turn/consulted';
+import { type CitationContext, textCitations } from './citations';
 import { type InlineFiles, type MissingFiles, toResponseInput } from './items';
 import type { ProviderProfile } from './profiles/profile';
 

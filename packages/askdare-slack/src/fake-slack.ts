@@ -1,6 +1,7 @@
 // A fake Slack for the tests, written from Slack's Web API and Events API docs (checked on
 // 2026-12-20): chat.postMessage, conversations.history and conversations.replies with metadata,
-// users.info, and signed event requests. Not exported by the package.
+// users.info, users.getPresence and dnd.info (from Slack's method pages as found on 2026-12-25),
+// and signed event requests. Not exported by the package.
 import { createHmac } from 'node:crypto';
 import { type HttpHandler, HttpResponse, http } from 'msw';
 
@@ -21,7 +22,19 @@ export type ScriptedAnswer =
   | 'network';
 
 export type FakeMethod =
-  'chat.postMessage' | 'conversations.history' | 'conversations.replies' | 'users.info';
+  | 'chat.postMessage'
+  | 'conversations.history'
+  | 'conversations.replies'
+  | 'users.info'
+  | 'users.getPresence'
+  | 'dnd.info';
+
+/** What `dnd.info` answers for a user other than the token's own: no `snooze_*` fields. */
+export interface FakeDnd {
+  readonly dnd_enabled: boolean;
+  readonly next_dnd_start_ts?: number;
+  readonly next_dnd_end_ts?: number;
+}
 
 export interface RecordedCall {
   readonly method: FakeMethod;
@@ -29,6 +42,8 @@ export interface RecordedCall {
   readonly body: string;
   /** The JSON body or the form's fields. */
   readonly params: Readonly<Record<string, unknown>>;
+  /** When the request arrived, in epoch milliseconds. */
+  readonly at: number;
 }
 
 export interface FakeMessage {
@@ -51,6 +66,10 @@ export interface FakeSlack {
   readonly add: (message: Omit<FakeMessage, 'ts'>) => FakeMessage;
   /** Users `users.info` knows. */
   readonly users: Map<string, Readonly<Record<string, unknown>>>;
+  /** Users `users.getPresence` and `dnd.info` know, and their presence. */
+  readonly presence: Map<string, 'active' | 'away'>;
+  /** `dnd.info`'s answer per user. A known user without one gets `{ dnd_enabled: false }`. */
+  readonly dnd: Map<string, FakeDnd>;
   readonly callsOf: (method: FakeMethod) => RecordedCall[];
 }
 
@@ -74,6 +93,8 @@ export function fakeSlack(): FakeSlack {
   const messages: FakeMessage[] = [];
   const scripts = new Map<FakeMethod, ScriptedAnswer[]>();
   const users = new Map<string, Readonly<Record<string, unknown>>>();
+  const presence = new Map<string, 'active' | 'away'>();
+  const dnd = new Map<string, FakeDnd>();
   let clock = 1_790_000_000;
 
   const nextTs = (): string => {
@@ -97,7 +118,7 @@ export function fakeSlack(): FakeSlack {
       const params: Record<string, unknown> = json
         ? (JSON.parse(body) as Record<string, unknown>)
         : Object.fromEntries(new URLSearchParams(body));
-      calls.push({ method, headers: request.headers, body, params });
+      calls.push({ method, headers: request.headers, body, params, at: Date.now() });
       const scripted = scripts.get(method)?.shift();
       if (scripted === 'network') return HttpResponse.error();
       if (scripted === 'hang') return hang(request);
@@ -185,6 +206,15 @@ export function fakeSlack(): FakeSlack {
       const user = users.get(String(params['user']));
       return user ? { ok: true, user } : { ok: false, error: 'user_not_found' };
     }),
+    handler('users.getPresence', (params) => {
+      const known = presence.get(String(params['user']));
+      return known ? { ok: true, presence: known } : { ok: false, error: 'user_not_found' };
+    }),
+    handler('dnd.info', (params) => {
+      const user = String(params['user']);
+      if (!presence.has(user)) return { ok: false, error: 'user_not_found' };
+      return { ok: true, ...(dnd.get(user) ?? { dnd_enabled: false }) };
+    }),
   ];
 
   return {
@@ -192,6 +222,8 @@ export function fakeSlack(): FakeSlack {
     calls,
     messages,
     users,
+    presence,
+    dnd,
     add,
     script: (method, ...answers) => {
       scripts.set(method, [...(scripts.get(method) ?? []), ...answers]);

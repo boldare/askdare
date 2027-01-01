@@ -4,6 +4,7 @@ import type { AttachmentKind } from '../attachments/files';
 import { VERSION_NAME } from '../bot/versions';
 import { AskdareError } from '../errors';
 import { isStoreFileId, OPENAI_FILE_ID } from '../files/attachments';
+import { personName } from '../handoff/live';
 import type { VerifiedIdentity, VisitorIdentity } from './identity';
 
 const ISSUER = 'askdare';
@@ -40,7 +41,10 @@ const ADMIN_TYP = 'askdare-admin+jwt';
 const ADMIN_REF_TYP = 'askdare-admin-ref+jwt';
 const ADMIN_AUDIENCE = 'askdare-admin';
 const ADMIN_REF_AUDIENCE = 'askdare-admin-ref';
-/** An admin session lasts 15 minutes; a reload signs in again (ADR-0032, decision 8). */
+/**
+ * An admin token lasts 15 minutes, and a reload signs in again (ADR-0032, decision 8). Only a user
+ * who may answer live chats renews it, up to `sessionHours` (ADR-0055, decision 4).
+ */
 const ADMIN_TTL_SECONDS = 15 * 60;
 const ADMIN_SESSION = /^s_[0-9a-f]{32}$/;
 /** A store's page cursor inside a history cursor: OpenAI's item IDs, a Postgres `seq`. */
@@ -151,6 +155,11 @@ export interface FormGrant {
         readonly trigger: 'model' | 'visitor';
         /** The model's note, with `content: 'summary'` or `'transcript'`. */
         readonly summary?: string | undefined;
+        /**
+         * The `id` of a live chat request nobody joined, for the form offered after it (ADR-0056,
+         * decision 4). Set only from the server's own notes.
+         */
+        readonly missed?: string | undefined;
       }
     | undefined;
 }
@@ -280,12 +289,18 @@ export interface TokenService {
   issueEval(): Promise<IssuedToken>;
   /** Throws `unauthorized`. */
   verifyEval(token: string): Promise<void>;
-  /** A 15-minute console session token (ADR-0032). */
+  /** A 15-minute console session token (ADR-0032), which starts the session now. */
   issueAdmin(
-    grant: Omit<AdminGrant, 'session'>,
+    grant: Omit<AdminGrant, 'session' | 'startedAt'>,
   ): Promise<IssuedToken & { readonly grant: AdminGrant }>;
   /** Throws `unauthorized`, or `session_expired` once it ran out. */
   verifyAdmin(token: string): Promise<AdminGrant & { readonly expiresAt: number }>;
+  /**
+   * The next token of the same session (ADR-0055, decision 4): every field of the grant, for at
+   * most 15 minutes and never past `endsAt` (Unix seconds). Throws `session_expired` once
+   * `endsAt` has passed.
+   */
+  renewAdmin(grant: AdminGrant, endsAt: number): Promise<IssuedToken>;
   /**
    * A conversation reference for the console's browser, valid until the session ends. A
    * playground conversation's carries the prompt version the owner picked (ADR-0039).
@@ -318,6 +333,10 @@ export interface AdminGrant {
   readonly role: AdminRole;
   /** The bots in the session's scope, sorted; `undefined` for every bot. */
   readonly bots?: readonly string[] | undefined;
+  /** When the session signed in, in Unix seconds. A renewal keeps it. */
+  readonly startedAt: number;
+  /** The user's display name, cleaned by `personName` (ADR-0055, decision 4). */
+  readonly name?: string | undefined;
 }
 
 interface DerivedKey {
@@ -388,8 +407,8 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
     subject: string,
     ttl: number,
     claims: Record<string, unknown> = {},
+    issuedAt: number = now(),
   ): Promise<IssuedToken> {
-    const issuedAt = now();
     const expiresAt = issuedAt + ttl;
     const token = await new EncryptJWT(claims)
       .setProtectedHeader({ alg: 'dir', enc: 'A256GCM', typ, kid: current.kid })
@@ -423,6 +442,23 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
 
   const hex = (bytes: Uint8Array): string =>
     Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+  const issueAdminToken = (grant: AdminGrant, ttl: number, issuedAt: number) =>
+    issue(
+      ADMIN_TYP,
+      ADMIN_AUDIENCE,
+      grant.session,
+      ttl,
+      {
+        adm: grant.subject,
+        afp: grant.fingerprint,
+        rol: grant.role,
+        ...(grant.bots === undefined ? {} : { bts: [...grant.bots] }),
+        ast: grant.startedAt,
+        ...(grant.name === undefined ? {} : { anm: grant.name }),
+      },
+      issuedAt,
+    );
 
   return {
     issueAccess: (botId, visitorId, identity, humanCheckedAt) =>
@@ -606,6 +642,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
               hrs: grant.handoff.reason,
               htr: grant.handoff.trigger,
               ...(grant.handoff.summary ? { hsm: grant.handoff.summary } : {}),
+              ...(grant.handoff.missed ? { hms: grant.handoff.missed } : {}),
             }
           : {}),
       }),
@@ -613,7 +650,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
     async verifyForm(token, botId) {
       try {
         const { payload } = await verify(token, FORM_TYP, botId);
-        const { cid, cal, frm, pur, loc, ids, ver, hid, hrs, htr, hsm } = payload;
+        const { cid, cal, frm, pur, loc, ids, ver, hid, hrs, htr, hsm, hms } = payload;
         const handoff = pur === 'handoff' || pur === 'message';
         if (
           typeof payload.sub !== 'string' ||
@@ -635,7 +672,9 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
               typeof hrs !== 'string' ||
               !HANDOFF_REASON_CLAIM.test(hrs) ||
               (htr !== 'model' && htr !== 'visitor') ||
-              (hsm !== undefined && typeof hsm !== 'string')))
+              (hsm !== undefined && typeof hsm !== 'string') ||
+              (hms !== undefined && (typeof hms !== 'string' || !HANDOFF_ID.test(hms))))) ||
+          (!handoff && hms !== undefined)
         ) {
           throw new AskdareError('not_found');
         }
@@ -655,6 +694,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
                   reason: hrs as NonNullable<FormGrant['handoff']>['reason'],
                   trigger: htr as 'model' | 'visitor',
                   ...(typeof hsm === 'string' ? { summary: hsm } : {}),
+                  ...(typeof hms === 'string' ? { missed: hms } : {}),
                 },
               }
             : {}),
@@ -804,19 +844,16 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
 
     async issueAdmin(grant) {
       const session = `s_${hex(crypto.getRandomValues(new Uint8Array(16)))}`;
-      const issued = await issue(ADMIN_TYP, ADMIN_AUDIENCE, session, ADMIN_TTL_SECONDS, {
-        adm: grant.subject,
-        afp: grant.fingerprint,
-        rol: grant.role,
-        ...(grant.bots === undefined ? {} : { bts: [...grant.bots] }),
-      });
-      return { ...issued, grant: { ...grant, session } };
+      const startedAt = now();
+      const full: AdminGrant = { ...grant, session, startedAt };
+      const issued = await issueAdminToken(full, ADMIN_TTL_SECONDS, startedAt);
+      return { ...issued, grant: full };
     },
 
     async verifyAdmin(token) {
       try {
         const { payload } = await verify(token, ADMIN_TYP, ADMIN_AUDIENCE);
-        const { adm, afp, rol, bts, exp } = payload;
+        const { adm, afp, rol, bts, exp, iat, ast, anm } = payload;
         if (
           typeof payload.sub !== 'string' ||
           !ADMIN_SESSION.test(payload.sub) ||
@@ -825,7 +862,11 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           !ADMIN_ROLES.includes(rol as AdminRole) ||
           (bts !== undefined &&
             !(Array.isArray(bts) && bts.every((bot) => typeof bot === 'string'))) ||
-          typeof exp !== 'number'
+          typeof exp !== 'number' ||
+          typeof iat !== 'number' ||
+          // A token from before 0.10 has no start: its session started when it was issued.
+          (ast !== undefined && !(Number.isSafeInteger(ast) && (ast as number) <= iat)) ||
+          (anm !== undefined && (typeof anm !== 'string' || personName(anm) !== anm))
         ) {
           throw new AskdareError('unauthorized');
         }
@@ -835,6 +876,8 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           fingerprint: afp,
           role: rol as AdminRole,
           ...(bts === undefined ? {} : { bots: bts as string[] }),
+          startedAt: (ast as number | undefined) ?? iat,
+          ...(anm === undefined ? {} : { name: anm }),
           expiresAt: exp,
         };
       } catch (error) {
@@ -843,6 +886,13 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
         }
         throw new AskdareError('unauthorized', { cause: error });
       }
+    },
+
+    async renewAdmin(grant, endsAt) {
+      const issuedAt = now();
+      const ttl = Math.min(ADMIN_TTL_SECONDS, endsAt - issuedAt);
+      if (ttl <= 0) throw new AskdareError('session_expired');
+      return issueAdminToken(grant, ttl, issuedAt);
     },
 
     async sealAdminReference(conversationId, session, expiresAt, version) {

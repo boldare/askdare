@@ -955,6 +955,7 @@ describe('askdare eval against the eval route', () => {
 
   function route(evalOption: boolean): typeof fetch {
     const handler = createRequestHandler({
+      openaiFiles: () => ({ deleteFiles: async () => {} }),
       bots: [createBot({ id: 'support', model: 'echo-model', instructions: 'Help.' })],
       basePath: '/api/chat',
       assets,

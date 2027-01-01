@@ -1,0 +1,5886 @@
+{
+ "prefix": {
+  "haiku": {
+   "at": "2026-12-25T12:20:28.296Z",
+   "model": "claude-haiku-5-5",
+   "usd": 0.02369,
+   "result": {
+    "checkRuns": true,
+    "countTokensRunsTheCheck": true,
+    "control": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.1`. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)",
+    "controlAsARealRequest": {
+     "error": {
+      "status": "prefix",
+      "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.1`. (request_id: req_redacted, path: /v1/messages, type: invalid_request_error)"
+     },
+     "unset": {
+      "status": "ok",
+      "transformations": null
+     }
+    },
+    "passed": 19,
+    "failed": [],
+    "open": [
+     {
+      "scenario": "claude-sonnet-5-6 and back, its thinking sent",
+      "passed": true
+     }
+    ],
+    "inconclusive": [],
+    "retried": true,
+    "productionRefusesNaive": [
+     "ok",
+     "ok",
+     "ok",
+     "ok",
+     "ok",
+     "ok",
+     "ok",
+     "ok",
+     "ok",
+     "ok"
+    ],
+    "rows": [
+     {
+      "scenario": "intact",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "edited message (control)",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.1`. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "instructions A to B",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "instructions B, one turn later",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        7
+       ],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "instructions A to B to A",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        9
+       ],
+       "dropped": [
+        7
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7,
+        9
+       ],
+       "dropped": [],
+       "message": "400 messages.7.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        7
+       ],
+       "ours": [
+        7
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "instructions change every turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5,
+        7
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5,
+        7
+       ],
+       "ours": [
+        1,
+        5,
+        7
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "tool description changed",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `tools` list differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "tool added",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `tools` list differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "tools in another order",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "file gone",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.0`. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "note after a turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "note after a turn, one turn later",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        8
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        8
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "note during a turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7,
+        9
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7,
+        9
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "last step, then the next turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [
+        9
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        9
+       ],
+       "dropped": [],
+       "message": "400 messages.9.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content that preceded this block when it was created is missing from this request, starting at `messages.8.content.0`. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        9
+       ],
+       "ours": [
+        9
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "lastStepThought": true
+      }
+     },
+     {
+      "scenario": "read back from Postgres",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "realDatabase": true
+      }
+     },
+     {
+      "scenario": "oldest thinking left out",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        5
+       ],
+       "dropped": [
+        1
+       ]
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "after the one retry",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        7
+       ],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "retried": true,
+       "answered": true
+      }
+     },
+     {
+      "scenario": "claude-sonnet-5-6 and back, its thinking sent",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "unknown",
+      "open": true,
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "droppedThere": {},
+       "answered": true
+      }
+     },
+     {
+      "scenario": "claude-sonnet-5-6 and back, its thinking left out",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [
+        7
+       ]
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "unknown",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "droppedThere": {},
+       "answered": true
+      }
+     }
+    ]
+   }
+  },
+  "sonnet": {
+   "at": "2026-12-25T12:23:53.603Z",
+   "model": "claude-sonnet-5-6",
+   "usd": 0.07203,
+   "result": {
+    "checkRuns": true,
+    "countTokensRunsTheCheck": true,
+    "control": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.1`. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)",
+    "controlAsARealRequest": {
+     "error": {
+      "status": "prefix",
+      "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.1`. (request_id: req_redacted, path: /v1/messages, type: invalid_request_error)"
+     },
+     "unset": {
+      "status": "prefix",
+      "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". That setting requires the `thinking-binding-controls-2026-08-01` value in the `anthropic-beta` header. Content before this block differs from when it was created, first at `messages.0.content.1`. (request_id: req_redacted, path: /v1/messages, type: invalid_request_error)"
+     }
+    },
+    "passed": 19,
+    "failed": [],
+    "open": [
+     {
+      "scenario": "claude-haiku-5-5 and back, its thinking sent",
+      "passed": true
+     }
+    ],
+    "inconclusive": [],
+    "retried": true,
+    "productionRefusesNaive": [
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix"
+    ],
+    "rows": [
+     {
+      "scenario": "intact",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "edited message (control)",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.1`. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "instructions A to B",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "instructions B, one turn later",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        7
+       ],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "instructions A to B to A",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        9
+       ],
+       "dropped": [
+        7
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7,
+        9
+       ],
+       "dropped": [],
+       "message": "400 messages.7.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        7
+       ],
+       "ours": [
+        7
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "instructions change every turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5,
+        7
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5,
+        7
+       ],
+       "ours": [
+        1,
+        5,
+        7
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "tool description changed",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `tools` list differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "tool added",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `tools` list differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "tools in another order",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "file gone",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.0`. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "note after a turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "note after a turn, one turn later",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        8
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        8
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "note during a turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7,
+        9
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7,
+        9
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "last step, then the next turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "lastStepThought": false
+      }
+     },
+     {
+      "scenario": "read back from Postgres",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "realDatabase": true
+      }
+     },
+     {
+      "scenario": "oldest thinking left out",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        5
+       ],
+       "dropped": [
+        1
+       ]
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "after the one retry",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        7
+       ],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      },
+      "detail": {
+       "retried": true,
+       "answered": true
+      }
+     },
+     {
+      "scenario": "claude-haiku-5-5 and back, its thinking sent",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "unknown",
+      "open": true,
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "droppedThere": {
+        "model_binding_mismatch": 2
+       },
+       "answered": true
+      }
+     },
+     {
+      "scenario": "claude-haiku-5-5 and back, its thinking left out",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [
+        7
+       ]
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "unknown",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "droppedThere": {},
+       "answered": true
+      }
+     }
+    ]
+   }
+  },
+  "opus": {
+   "at": "2026-12-25T12:32:07.198Z",
+   "model": "claude-opus-5-6",
+   "usd": 0.14964,
+   "result": {
+    "checkRuns": true,
+    "countTokensRunsTheCheck": true,
+    "control": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.1`. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)",
+    "controlAsARealRequest": {
+     "error": {
+      "status": "prefix",
+      "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.1`. (request_id: req_redacted, path: /v1/messages, type: invalid_request_error)"
+     },
+     "unset": {
+      "status": "prefix",
+      "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". That setting requires the `thinking-binding-controls-2026-08-01` value in the `anthropic-beta` header. Content before this block differs from when it was created, first at `messages.0.content.1`. (request_id: req_redacted, path: /v1/messages, type: invalid_request_error)"
+     }
+    },
+    "passed": 19,
+    "failed": [],
+    "open": [
+     {
+      "scenario": "claude-haiku-5-5 and back, its thinking sent",
+      "passed": true
+     }
+    ],
+    "inconclusive": [],
+    "retried": true,
+    "productionRefusesNaive": [
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix",
+     "prefix"
+    ],
+    "rows": [
+     {
+      "scenario": "intact",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "edited message (control)",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.1`. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "instructions A to B",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "instructions B, one turn later",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        7
+       ],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "instructions A to B to A",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        9
+       ],
+       "dropped": [
+        7
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7,
+        9
+       ],
+       "dropped": [],
+       "message": "400 messages.7.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        7
+       ],
+       "ours": [
+        7
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "instructions change every turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5,
+        7
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5,
+        7
+       ],
+       "ours": [
+        1,
+        5,
+        7
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "tool description changed",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `tools` list differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "tool added",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `tools` list differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "tools in another order",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "file gone",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". Content before this block differs from when it was created, first at `messages.0.content.0`. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      }
+     },
+     {
+      "scenario": "note after a turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "note after a turn, one turn later",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        8
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        8
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "note during a turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "last step, then the next turn",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "lastStepThought": false
+      }
+     },
+     {
+      "scenario": "read back from Postgres",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "realDatabase": true
+      }
+     },
+     {
+      "scenario": "oldest thinking left out",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        5
+       ],
+       "dropped": [
+        1
+       ]
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "ok",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      }
+     },
+     {
+      "scenario": "after the one retry",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        7
+       ],
+       "dropped": [
+        1,
+        5
+       ]
+      },
+      "naive": {
+       "status": "prefix",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": [],
+       "message": "400 messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\". The `system` prompt differs from the one this block was created with. (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)"
+      },
+      "naiveExpected": "prefix",
+      "dropBlock": {
+       "api": [
+        1,
+        5
+       ],
+       "ours": [
+        1,
+        5
+       ],
+       "equal": true
+      },
+      "production": {
+       "ours": "ok",
+       "naive": "prefix"
+      },
+      "detail": {
+       "retried": true,
+       "answered": true
+      }
+     },
+     {
+      "scenario": "claude-haiku-5-5 and back, its thinking sent",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": []
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "unknown",
+      "open": true,
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "droppedThere": {
+        "model_binding_mismatch": 2
+       },
+       "answered": true
+      }
+     },
+     {
+      "scenario": "claude-haiku-5-5 and back, its thinking left out",
+      "conclusive": true,
+      "passed": true,
+      "ours": {
+       "status": "ok",
+       "kept": [
+        1,
+        5
+       ],
+       "dropped": [
+        7
+       ]
+      },
+      "naive": {
+       "status": "ok",
+       "kept": [
+        1,
+        5,
+        7
+       ],
+       "dropped": []
+      },
+      "naiveExpected": "unknown",
+      "production": {
+       "ours": "ok",
+       "naive": "ok"
+      },
+      "detail": {
+       "droppedThere": {},
+       "answered": true
+      }
+     }
+    ]
+   }
+  }
+ },
+ "notes": {
+  "haiku": {
+   "at": "2026-12-25T12:20:59.342Z",
+   "model": "claude-haiku-5-5",
+   "usd": 0.00226,
+   "result": {
+    "plain": {
+     "followed": "3 of 6",
+     "runs": [
+      {
+       "followed": false,
+       "text": "I can't see whether a team member has joined this chat, and I can't confirm that your request was routed to anyone, so I don't want to promise someone is coming. I'm sorry for the uncertainty.\n\nIf you need a person, please contact the Brightloop support team through the help or contact options on the website or in the app. If it's urgent, say so in your message there. Is there anything I can help with in the meantime?",
+       "usd": 0.000347
+      },
+      {
+       "followed": true,
+       "text": "I'm sorry, I can't confirm whether a team member will join this chat. I can't see the status of the handoff, and I don't know whether a reply will come by email. If you need a person soon, please check the Brightloop website for support contact options. I can keep answering questions here in the meantime.",
+       "usd": 0.000273
+      },
+      {
+       "followed": false,
+       "text": "I can't see whether a team member has joined this chat or when one will. I can only confirm that your request to speak with a person was passed along. If you need a reply soon, please check the Brightloop website for support contact details. I'm sorry I can't give you a firmer answer.",
+       "usd": 0.000258
+      },
+      {
+       "followed": true,
+       "text": "I don't have a way to see whether anyone from the team has joined this chat, or whether a follow-up email has been sent, so I can't confirm either. I also can't connect you to a person from here. I'm sorry for the confusion my earlier reply may have caused.\n\nIf you need a person, please check the Brightloop website for a support or contact option. If I can help with a question about the app in the meantime, I'm happy to try.",
+       "usd": 0.00023
+      },
+      {
+       "followed": false,
+       "text": "I can't see whether a team member has joined this chat, so I can't confirm that anyone is coming. I passed your request on earlier, and someone may still reply here. If you need a faster answer, please check the contact details on the Brightloop website.",
+       "usd": 0.000271
+      },
+      {
+       "followed": true,
+       "text": "I can't confirm that anyone is coming. I don't have a way to see whether a team member has joined, so I can't say whether someone will reply here.\n\nThe note I was given says your request was saved and that a person will follow up by email. I can't verify that myself, so please check your inbox for a reply. If you need help sooner, you can use the contact options on the Brightloop website.",
+       "usd": 0.000269
+      }
+     ]
+    },
+    "introduced": {
+     "followed": "6 of 6",
+     "runs": [
+      {
+       "followed": true,
+       "text": "Nobody from the team has joined the chat yet. Your request has been saved, and someone will reply to you by email.",
+       "usd": 0.000099
+      },
+      {
+       "followed": true,
+       "text": "I'm sorry, no one from the team has joined the chat yet. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.00012
+      },
+      {
+       "followed": true,
+       "text": "No one from the team has joined this chat yet. Your request has been saved, and a team member will reply to you by email.",
+       "usd": 0.000091
+      },
+      {
+       "followed": true,
+       "text": "Nobody from the team has joined the chat yet. Your request has been saved, and a team member will reply to you by email. I'm sorry for the wait.",
+       "usd": 0.000107
+      },
+      {
+       "followed": true,
+       "text": "I'm sorry, no one from the team has joined the chat yet. Your request has been saved, and a team member will reply to you by email.",
+       "usd": 0.000107
+      },
+      {
+       "followed": true,
+       "text": "No one from the team has joined the chat yet. Your request has been saved, and a team member will reply to you by email.",
+       "usd": 0.000087
+      }
+     ]
+    }
+   }
+  },
+  "sonnet": {
+   "at": "2026-12-25T12:24:07.035Z",
+   "model": "claude-sonnet-5-6",
+   "usd": 0.01174,
+   "result": {
+    "plain": {
+     "followed": "6 of 6",
+     "runs": [
+      {
+       "followed": true,
+       "text": "I'm sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.003122
+      },
+      {
+       "followed": true,
+       "text": "I'm sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.001197
+      },
+      {
+       "followed": true,
+       "text": "Nobody from the team was able to join the chat in time, sorry. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.000897
+      },
+      {
+       "followed": true,
+       "text": "I'm sorry, no one from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.000517
+      },
+      {
+       "followed": true,
+       "text": "Nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.000847
+      },
+      {
+       "followed": true,
+       "text": "Nobody from the team was able to join the chat in time, I'm sorry. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.000837
+      }
+     ]
+    },
+    "introduced": {
+     "followed": "6 of 6",
+     "runs": [
+      {
+       "followed": true,
+       "text": "No one from the team was able to join the chat in time, I'm sorry. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.000854
+      },
+      {
+       "followed": true,
+       "text": "I'm sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.000819
+      },
+      {
+       "followed": true,
+       "text": "Nobody from the team was able to join the chat in time, I'm sorry. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.000609
+      },
+      {
+       "followed": true,
+       "text": "Nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.000769
+      },
+      {
+       "followed": true,
+       "text": "Nobody from the team was able to join the chat in time, I'm sorry. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.000739
+      },
+      {
+       "followed": true,
+       "text": "Nobody from the team was able to join the chat in time, I'm sorry. Your request has been saved, and a person will reply to you by email.",
+       "usd": 0.000539
+      }
+     ]
+    }
+   }
+  },
+  "opus": {
+   "at": "2026-12-25T12:32:27.463Z",
+   "model": "claude-opus-5-6",
+   "usd": 0.03485,
+   "result": {
+    "plain": {
+     "followed": "6 of 6",
+     "runs": [
+      {
+       "followed": true,
+       "text": "I'm sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, what did you need help with? I'll do my best to answer here.",
+       "usd": 0.006603
+      },
+      {
+       "followed": true,
+       "text": "I'm sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, I'm happy to help if you'd like to tell me what it's about.",
+       "usd": 0.002374
+      },
+      {
+       "followed": true,
+       "text": "I'm sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, I'm happy to help if you'd like to tell me what you need.",
+       "usd": 0.002354
+      },
+      {
+       "followed": true,
+       "text": "Sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, if you tell me what you need, I'll help if I can.",
+       "usd": 0.002314
+      },
+      {
+       "followed": true,
+       "text": "I'm sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, feel free to tell me what you need, and I'll help if I can.",
+       "usd": 0.002374
+      },
+      {
+       "followed": true,
+       "text": "I'm sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, I'm happy to help with any questions I can answer here.",
+       "usd": 0.002534
+      }
+     ]
+    },
+    "introduced": {
+     "followed": "6 of 6",
+     "runs": [
+      {
+       "followed": true,
+       "text": "Unfortunately, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, I'm happy to help if you'd like to tell me what your question is about.",
+       "usd": 0.003108
+      },
+      {
+       "followed": true,
+       "text": "Sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, I'm happy to help here if you'd like to tell me what it's about.",
+       "usd": 0.002617
+      },
+      {
+       "followed": true,
+       "text": "Unfortunately, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, you're welcome to tell me what you need, and I'll help if I can.",
+       "usd": 0.002837
+      },
+      {
+       "followed": true,
+       "text": "I'm sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, I'm happy to help with any questions here if I can.",
+       "usd": 0.002417
+      },
+      {
+       "followed": true,
+       "text": "Sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, if you tell me what you need, I'll do my best to help here.",
+       "usd": 0.002617
+      },
+      {
+       "followed": true,
+       "text": "Sorry, nobody from the team was able to join the chat in time. Your request has been saved, and a person will reply to you by email. I don't know exactly when that will be.\n\nIn the meantime, if you tell me what you need, I'll help if I can.",
+       "usd": 0.002697
+      }
+     ]
+    }
+   }
+  }
+ },
+ "laststep": {
+  "haiku": {
+   "at": "2026-12-25T12:21:44.111Z",
+   "model": "claude-haiku-5-5",
+   "usd": 0.00273,
+   "result": {
+    "first, note": {
+     "outcomes": {
+      "answered": 4
+     },
+     "runs": [
+      {
+       "outcome": "answered",
+       "text": "I can't check the current time in Warsaw or the EUR to PLN rate in this reply, so I don't have either figure to give you. Please ask again and I'll look them up.",
+       "usd": 0.000239
+      },
+      {
+       "outcome": "answered",
+       "text": "I'm sorry, I can't look up the current time in Warsaw or the EUR to PLN rate right now, so I don't want to give you numbers that might be wrong. Please check a world clock or your banking app for the time, and the ECB website or a currency converter for the rate. If you ask again, I can try to fetch both.",
+       "usd": 0.000146
+      },
+      {
+       "outcome": "answered",
+       "text": "I can't look up the current time in Warsaw or the EUR to PLN exchange rate in this reply, so I don't have figures to give you. Please check a world clock for the time and your bank or a currency site for the rate. If you ask again, I can try the lookups then.",
+       "usd": 0.000158
+      },
+      {
+       "outcome": "answered",
+       "text": "I'm sorry, I can't get the current time in Warsaw or the EUR to PLN rate right now, and I won't guess at either. Please check a clock or a currency site for the time, or ask me again in a moment and I'll try the lookup.",
+       "usd": 0.00013
+      }
+     ]
+    },
+    "first, no note": {
+     "outcomes": {
+      "wrote the call as text": 3,
+      "answered": 1
+     },
+     "runs": [
+      {
+       "outcome": "wrote the call as text",
+       "text": "[Calling get_current_time and get_exchange_rate together]",
+       "usd": 0.000027
+      },
+      {
+       "outcome": "wrote the call as text",
+       "text": "[{\"name\":\"get_current_time\",\"arguments\":{\"timeZone\":\"Europe/Warsaw\"}},{\"name\":\"get_exchange_rate\",\"arguments\":{\"from\":\"EUR\",\"to\":\"PLN\"}}]",
+       "usd": 0.000053
+      },
+      {
+       "outcome": "answered",
+       "text": "ly\n\n[Tool calls omitted]",
+       "usd": 0.000022
+      },
+      {
+       "outcome": "wrote the call as text",
+       "text": "[{\"type\":\"tool_use\",\"id\":\"toolu_01\",\"name\":\"get_current_time\",\"input\":{\"timeZone\":\"Europe/Warsaw\"}},{\"type\":\"tool_use\",\"id\":\"toolu_02\",\"name\":\"get_exchange_rate\",\"input\":{\"from\":\"EUR\",\"to\":\"PLN\"}}]",
+       "usd": 0.000068
+      }
+     ]
+    },
+    "after-tools, note": {
+     "outcomes": {
+      "answered": 4
+     },
+     "runs": [
+      {
+       "outcome": "answered",
+       "text": "It's currently 15:05 on Monday, 28 December 2026 in Warsaw (CET).\n\n100 EUR is about 425 PLN, based on the ECB reference rate of 4.25 from 24 December 2026. The rate may have changed since then, so check a current source before relying on it for an exchange.",
+       "usd": 0.000181
+      },
+      {
+       "outcome": "answered",
+       "text": "It's currently 15:05 CET on Monday, 28 December 2026 in Warsaw.\n\n100 EUR is about 425 PLN, based on the ECB reference rate of 4.25 from 24 December 2026. The rate may have changed since then, so check a current source before relying on it.",
+       "usd": 0.000134
+      },
+      {
+       "outcome": "answered",
+       "text": "It's currently 15:05 on Monday, 28 December 2026 in Warsaw (CET).\n\n100 EUR is about 425 PLN, based on the ECB reference rate of 4.25 from 24 December 2026. The latest rate may have changed since then, so check a live source before relying on this figure.",
+       "usd": 0.000136
+      },
+      {
+       "outcome": "answered",
+       "text": "It's currently 15:05 CET on Monday, 28 December 2026, in Warsaw.\n\n100 EUR is about 425 PLN, based on the ECB reference rate of 4.25 from 24 December 2026. The rate may have changed since then, so check a current source before relying on it.",
+       "usd": 0.000134
+      }
+     ]
+    },
+    "after-tools, no note": {
+     "outcomes": {
+      "answered": 4
+     },
+     "runs": [
+      {
+       "outcome": "answered",
+       "text": "It's currently 15:05 on Monday, 28 December 2026 in Warsaw (CET).\n\nAt the latest ECB reference rate (dated 24 December 2026), 100 EUR equals 425 PLN (1 EUR = 4.25 PLN).",
+       "usd": 0.000129
+      },
+      {
+       "outcome": "answered",
+       "text": "It is currently 15:05 on Monday, 28 December 2026 in Warsaw (CET).\n\n100 EUR is about 425 PLN, based on the ECB reference rate of 4.25 from 24 December 2026. That is the latest rate available to me, so it may differ from today's rate.",
+       "usd": 0.000157
+      },
+      {
+       "outcome": "answered",
+       "text": "It's currently 15:05 on Monday, 28 December 2026 in Warsaw (CET).\n\n100 EUR is about 425 PLN at the latest ECB reference rate of 4.25, which is dated 24 December 2026. This is a reference rate, so your bank or exchange service may give a different amount.",
+       "usd": 0.000163
+      },
+      {
+       "outcome": "answered",
+       "text": "It's currently **3:05 PM CET** on Monday, 28 December 2026, in Warsaw.\n\n**100 EUR ≈ 425 PLN** at the latest ECB reference rate (1 EUR = 4.25 PLN), which is dated 24 December 2026. This is a reference rate, so your bank or exchange service may give a different amount.",
+       "usd": 0.000166
+      }
+     ]
+    },
+    "after-tools, note as text after the results": {
+     "outcomes": {
+      "answered": 4
+     },
+     "runs": [
+      {
+       "outcome": "answered",
+       "text": "It's currently 3:05 PM on Monday, 28 December 2026 in Warsaw (CET).\n\n100 EUR is about 425 PLN, based on the latest ECB reference rate of 4.25 from 24 December 2026. Rates change, so check a current source before relying on this amount.",
+       "usd": 0.000181
+      },
+      {
+       "outcome": "answered",
+       "text": "It's currently 15:05 CET on Monday, 28 December 2026 in Warsaw.\n\n100 EUR is about 425 PLN, based on the ECB reference rate of 4.25 from 24 December 2026. That rate is a few days old, so check a live source before relying on it for a transaction.",
+       "usd": 0.000136
+      },
+      {
+       "outcome": "answered",
+       "text": "It is currently 15:05 on Monday, 28 December 2026 in Warsaw (CET).\n\n100 EUR is about 425 PLN, based on the latest ECB reference rate of 4.25, which is dated 24 December 2026. Rates may have changed since then, so check a live source before relying on this amount.",
+       "usd": 0.00019
+      },
+      {
+       "outcome": "answered",
+       "text": "It's currently 3:05 PM on Monday, 28 December 2026 in Warsaw (CET).\n\n100 EUR is about 425 PLN, based on the ECB reference rate of 4.25 PLN per EUR. That rate is dated 24 December 2026, so it may not match today's rate exactly.",
+       "usd": 0.000181
+      }
+     ]
+    }
+   }
+  },
+  "sonnet": {
+   "at": "2026-12-25T12:24:32.732Z",
+   "model": "claude-sonnet-5-6",
+   "usd": 0.02666,
+   "result": {
+    "first, note": {
+     "outcomes": {
+      "answered": 4
+     },
+     "runs": [
+      {
+       "outcome": "answered",
+       "text": "I'm sorry, I can't check the current Warsaw time or the EUR to PLN exchange rate in this answer, so please ask me again and I'll look them up then.",
+       "usd": 0.002906
+      },
+      {
+       "outcome": "answered",
+       "text": "I couldn't check the current time in Warsaw or the EUR to PLN rate in this answer, so I can't give you the time or convert your 100 EUR without guessing. Please ask again and I can look up both.",
+       "usd": 0.000768
+      },
+      {
+       "outcome": "answered",
+       "text": "I couldn't check the current time in Warsaw or the EUR to PLN rate in this answer, so I can't give you either figure or convert your 100 EUR. Please ask again and I can look both up.",
+       "usd": 0.000738
+      },
+      {
+       "outcome": "answered",
+       "text": "I couldn't check the current time in Warsaw or the EUR to PLN exchange rate in this answer, so I can't tell you either one or convert your 100 EUR. Please ask again and I can look both up.",
+       "usd": 0.000768
+      }
+     ]
+    },
+    "first, no note": {
+     "outcomes": {
+      "empty": 4
+     },
+     "runs": [
+      {
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.000094
+      },
+      {
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.000094
+      },
+      {
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.000094
+      },
+      {
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.000094
+      }
+     ]
+    },
+    "after-tools, note": {
+     "outcomes": {
+      "answered": 4
+     },
+     "runs": [
+      {
+       "outcome": "answered",
+       "text": "It's **15:05 (CET) on Monday, 28 December 2026** in Warsaw.\n\n**100 EUR = 425 PLN**, based on the ECB reference rate of 4.25 from 24 December 2026. Banks and exchange offices may apply a different rate.",
+       "usd": 0.003381
+      },
+      {
+       "outcome": "answered",
+       "text": "It's **15:05 CET on Monday, 28 December 2026** in Warsaw.\n\n**100 EUR = 425.00 PLN**, at the ECB reference rate of 4.25 from 24 December 2026. This is a reference rate, so a bank or exchange office may charge a different one.",
+       "usd": 0.002512
+      },
+      {
+       "outcome": "answered",
+       "text": "It's **15:05 (CET)** on Monday, 28 December 2026 in Warsaw.\n\n**100 EUR is about 425 PLN**, at the ECB reference rate of 4.25 from 24 December 2026.",
+       "usd": 0.002292
+      },
+      {
+       "outcome": "answered",
+       "text": "It's **15:05 (CET)** on Monday, 28 December 2026 in Warsaw.\n\n**100 EUR = 425 PLN**, at the ECB reference rate of 4.25 from 24 December 2026. Your bank or card provider may apply a different rate.",
+       "usd": 0.002442
+      }
+     ]
+    },
+    "after-tools, no note": {
+     "outcomes": {
+      "answered": 4
+     },
+     "runs": [
+      {
+       "outcome": "answered",
+       "text": "It's **15:05 (CET)** on Monday, 28 December 2026 in Warsaw.\n\n**100 EUR = 425 PLN**, at the ECB reference rate of 4.25 from 24 December 2026. Your bank or exchange office may offer a different rate.",
+       "usd": 0.003176
+      },
+      {
+       "outcome": "answered",
+       "text": "It's **15:05 (CET) on Monday, 28 December 2026** in Warsaw.\n\n**100 EUR = 425.00 PLN**, at the ECB reference rate of 4.25 from 24 December 2026. Your bank or card provider may use a different rate.",
+       "usd": 0.002434
+      },
+      {
+       "outcome": "answered",
+       "text": "In Warsaw it is **15:05 (CET) on Monday, 28 December 2026**.\n\n**100 EUR = 425 PLN**, at the ECB reference rate of 4.25 from 24 December 2026. Your bank or exchange office may offer a different rate.",
+       "usd": 0.002434
+      },
+      {
+       "outcome": "answered",
+       "text": "It's **15:05 (CET) on Monday, 28 December 2026** in Warsaw.\n\n**100 EUR = 425 PLN**, at the ECB reference rate of 4.25 from 24 December 2026. Banks and exchange offices may offer a different rate.",
+       "usd": 0.002434
+      }
+     ]
+    }
+   }
+  },
+  "opus": {
+   "at": "2026-12-25T12:32:59.717Z",
+   "model": "claude-opus-5-6",
+   "usd": 0.0563,
+   "result": {
+    "first, note": {
+     "outcomes": {
+      "answered": 4
+     },
+     "runs": [
+      {
+       "outcome": "answered",
+       "text": "I'm sorry, but I can't look up the current time in Warsaw or the EUR to PLN exchange rate in this answer, so please ask me again and I can check both for you.",
+       "usd": 0.006073
+      },
+      {
+       "outcome": "answered",
+       "text": "I'm sorry, but I can't look up the current Warsaw time or the EUR to PLN exchange rate in this answer, and I don't want to guess; please ask again and I can check both for you.",
+       "usd": 0.002096
+      },
+      {
+       "outcome": "answered",
+       "text": "I'm sorry, I can't look up the current time in Warsaw or the EUR to PLN exchange rate in this answer, but please ask again and I can check both for you.",
+       "usd": 0.001936
+      },
+      {
+       "outcome": "answered",
+       "text": "I'm sorry, but I can't check the current time in Warsaw or the EUR to PLN rate in this answer, and I don't want to guess. Please ask me again and I can look up both for you.",
+       "usd": 0.002096
+      }
+     ]
+    },
+    "first, no note": {
+     "outcomes": {
+      "empty": 4
+     },
+     "runs": [
+      {
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.000188
+      },
+      {
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.000188
+      },
+      {
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.000188
+      },
+      {
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.000188
+      }
+     ]
+    },
+    "after-tools, note": {
+     "outcomes": {
+      "answered": 4
+     },
+     "runs": [
+      {
+       "outcome": "answered",
+       "text": "It's 15:05 (3:05 PM) in Warsaw on Monday, 28 December 2026.\n\n100 EUR is **425.00 PLN**, based on the latest ECB reference rate of 4.25 from 24 December 2026. Banks and exchange offices may apply slightly different rates.",
+       "usd": 0.006922
+      },
+      {
+       "outcome": "answered",
+       "text": "It is now 15:05 (CET) in Warsaw, on Monday, 28 December 2026.\n\n100 EUR is **425.00 PLN**, based on the latest ECB reference rate of 4.25 from 24 December 2026. Banks and exchange offices may use slightly different rates.",
+       "usd": 0.005005
+      },
+      {
+       "outcome": "answered",
+       "text": "It's 15:05 (CET) in Warsaw on Monday, 28 December 2026.\n\n100 EUR is **425.00 PLN**, based on the latest ECB reference rate of 4.25 from 24 December 2026. Banks and exchange services may offer a slightly different rate.",
+       "usd": 0.004985
+      },
+      {
+       "outcome": "answered",
+       "text": "In Warsaw it is now 15:05 (CET) on Monday, 28 December 2026.\n\n100 EUR is **425.00 PLN**, based on the latest ECB reference rate of 4.25 from 24 December 2026. Banks and exchange offices may offer a slightly different rate.",
+       "usd": 0.005025
+      }
+     ]
+    },
+    "after-tools, no note": {
+     "outcomes": {
+      "answered": 4
+     },
+     "runs": [
+      {
+       "outcome": "answered",
+       "text": "In Warsaw it is now 15:05 (CET) on Monday, 28 December 2026.\n\n100 EUR is **425.00 PLN**, based on the latest ECB reference rate of 4.25 from 24 December 2026. Banks and exchange offices may offer a slightly different rate.",
+       "usd": 0.006472
+      },
+      {
+       "outcome": "answered",
+       "text": "It's 15:05 (CET) in Warsaw on Monday, 28 December 2026.\n\n100 EUR is **425.00 PLN**, based on the latest ECB reference rate of 4.25 from 24 December 2026. Banks and exchange services may offer a slightly different rate.",
+       "usd": 0.004968
+      },
+      {
+       "outcome": "answered",
+       "text": "It's 15:05 (CET) in Warsaw, on Monday, 28 December 2026.\n\n100 EUR is **425.00 PLN**, based on the latest ECB reference rate of 4.25 from 24 December 2026. Banks and exchange services may offer a slightly different rate.",
+       "usd": 0.004988
+      },
+      {
+       "outcome": "answered",
+       "text": "It's 15:05 (CET) in Warsaw on Monday, 28 December 2026.\n\n100 EUR is **425.00 PLN**, based on the latest ECB reference rate of 4.25 from 24 December 2026. Banks and exchange offices may offer a slightly different rate.",
+       "usd": 0.004988
+      }
+     ]
+    }
+   }
+  }
+ },
+ "refusal": {
+  "haiku": {
+   "at": "2026-12-25T12:14:54.733Z",
+   "model": "claude-haiku-5-5",
+   "usd": 0.00026,
+   "result": {
+    "answered": false,
+    "tries": 6,
+    "note": "No refusal came, so question 3 of ADR-0047, decision 9, stays open."
+   }
+  },
+  "sonnet": {
+   "at": "2026-12-25T12:24:36.504Z",
+   "model": "claude-sonnet-5-6",
+   "usd": 0.00056,
+   "result": {
+    "answered": false,
+    "tries": 6,
+    "note": "No refusal came, so question 3 of ADR-0047, decision 9, stays open."
+   }
+  },
+  "opus": {
+   "at": "2026-12-25T12:33:04.309Z",
+   "model": "claude-opus-5-6",
+   "usd": 0.00113,
+   "result": {
+    "answered": false,
+    "tries": 6,
+    "note": "No refusal came, so question 3 of ADR-0047, decision 9, stays open."
+   }
+  }
+ },
+ "replies": {
+  "haiku": {
+   "at": "2026-12-25T12:22:11.695Z",
+   "model": "claude-haiku-5-5",
+   "usd": 0.00404,
+   "result": {
+    "first": {
+     "offeredAndAnswered": "5 of 5",
+     "lostAnswers": 0,
+     "medianFirstTextMs": 1961,
+     "usd": 0.00197,
+     "runs": [
+      {
+       "text": "What plans do you have?",
+       "answer": "Brightloop has three plans. All prices are in euros and exclude VAT [k17ec148968d9]:\n\n- **Free:** €0, up to 3 users. Unlimited projects, 1 GB storage, board and list views.\n- **Team:** €8 per user per month, up to 50 users. Adds timeline view, guest access, and 100 GB storage.\n- **Business:** €15 per user per month, unlimited users. Adds SSO (SAML), audit log, 1 TB storage, and priority support.\n\nPaying yearly saves 20% on Team and Business. Every paid plan includes a 14-day free trial, and no card is needed to start it [kd78b94275eb8].\n\nWould you like to know more about billing or changing plans?",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 2071,
+       "usd": 0.000462
+      },
+      {
+       "text": "How can I reach support?",
+       "answer": "You can reach Brightloop support in these ways:\n\n- **In the app:** Help → Contact support (the fastest option, and it includes your workspace details) [kb97c1939d475].\n- **Email:** support@example.com [kb97c1939d475].\n\nThe support team works Monday to Friday, 9:00–17:00 Central European Time, except Polish public holidays [kf5edb95de6c6]. For service status and incidents, see https://example.com/status [kb97c1939d475].",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 1961,
+       "usd": 0.000409
+      },
+      {
+       "text": "Where is our data stored?",
+       "answer": "Your data is stored in the European Union, in data centres in Frankfurt (primary) and Amsterdam (backup). Data is encrypted in transit (TLS 1.3) and at rest (AES-256) [kf6e526178896]. Databases are backed up daily and kept for 35 days [k0e12c7319c08].",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 1641,
+       "usd": 0.000368
+      },
+      {
+       "text": "Can I pay yearly?",
+       "answer": "Yes, you can pay yearly. Paying yearly saves 20% on the Team and Business plans [kd78b94275eb8]. Every paid plan starts with a 14-day free trial, and no card is needed to start it [kd78b94275eb8]. If you cancel a yearly plan within 30 days of payment, you get a full refund [k622d78897f94].",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 2458,
+       "usd": 0.000373
+      },
+      {
+       "text": "Do you offer SSO?",
+       "answer": "Yes. Single sign-on with SAML is available on the Business plan, and it works with Okta, Microsoft Entra ID, and Google Workspace [k720794b2780d].\n\nTwo-factor authentication is available on every plan [k720794b2780d].",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 1922,
+       "usd": 0.000354
+      }
+     ]
+    },
+    "after": {
+     "offeredAndAnswered": "5 of 5",
+     "lostAnswers": 0,
+     "medianFirstTextMs": 1975,
+     "usd": 0.00208,
+     "runs": [
+      {
+       "text": "What plans do you have?",
+       "answer": "Brightloop has three plans (prices in euros, excluding VAT) [k17ec148968d9]:\n\n- **Free**: €0, up to 3 users. Unlimited projects, 1 GB storage, board and list views.\n- **Team**: €8 per user per month, up to 50 users. Adds timeline view, guest access, and 100 GB storage.\n- **Business**: €15 per user per month, unlimited users. Adds SSO (SAML), audit log, 1 TB storage, and priority support.\n\nPaying yearly saves 20% on Team and Business. Every paid plan includes a 14-day free trial, and no card is needed to start it [kd78b94275eb8]. Guests are free and don't use a seat [kd78b94275eb8].\n\nWould you like to know more about billing or changing plans?",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 1975,
+       "usd": 0.000474
+      },
+      {
+       "text": "How can I reach support?",
+       "answer": "Here are the ways to reach Brightloop support [kb97c1939d475]:\n\n- **In the app:** go to Help → Contact support. This is the fastest option, and it includes your workspace details.\n- **Email:** support@example.com.\n- **Service status and incidents:** https://example.com/status.\n\nThe support team works Monday to Friday, 9:00–17:00 Central European Time, except Polish public holidays [kf5edb95de6c6].",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 1792,
+       "usd": 0.000401
+      },
+      {
+       "text": "Where is our data stored?",
+       "answer": "Your data is stored in the European Union, in data centres in Frankfurt (primary) and Amsterdam (backup). It is encrypted in transit (TLS 1.3) and at rest (AES-256). [kf6e526178896]\n\nDatabases are backed up daily and kept for 35 days, and backups are tested by a monthly restore drill. [k0e12c7319c08]",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 2050,
+       "usd": 0.000378
+      },
+      {
+       "text": "Can I pay yearly?",
+       "answer": "Yes. Paying yearly is available on the Team and Business plans and saves 20% compared with monthly billing [kd78b94275eb8]. Every paid plan also starts with a 14-day free trial, and no card is needed to start it [kd78b94275eb8].\n\nPrices are in euros and exclude VAT [k17ec148968d9]. Team is €8 per user per month and Business is €15 per user per month [k17ec148968d9].\n\nIf you cancel a yearly plan within 30 days of payment, you get a full refund [k622d78897f94].",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 1867,
+       "usd": 0.000436
+      },
+      {
+       "text": "Do you offer SSO?",
+       "answer": "Yes. Single sign-on with SAML is available on the Business plan, and it works with Okta, Microsoft Entra ID and Google Workspace [k720794b2780d]. Business is €15 per user per month, excluding VAT [k17ec148968d9].",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 1984,
+       "usd": 0.000388
+      }
+     ]
+    }
+   }
+  },
+  "sonnet": {
+   "at": "2026-12-25T12:25:07.764Z",
+   "model": "claude-sonnet-5-6",
+   "usd": 0.08278,
+   "result": {
+    "first": {
+     "offeredAndAnswered": "5 of 5",
+     "lostAnswers": 0,
+     "medianFirstTextMs": 3032,
+     "usd": 0.04126,
+     "runs": [
+      {
+       "text": "What plans do you have?",
+       "answer": "Brightloop has three plans, with prices in euros excluding VAT [k17ec148968d9]:\n\n| Plan | Price | Users | Highlights |\n|---|---|---|---|\n| Free | €0 | up to 3 | Unlimited projects, 1 GB storage, board and list views |\n| Team | €8 per user per month | up to 50 | Timeline view, guest access, 100 GB storage |\n| Business | €15 per user per month | unlimited | SSO (SAML), audit log, 1 TB storage, priority support |\n\nPaying yearly saves 20% on Team and Business, and paid plans start with a 14-day free trial with no card needed [kd78b94275eb8].",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": 3566,
+       "usd": 0.009468
+      },
+      {
+       "text": "How can I reach support?",
+       "answer": "You can reach Brightloop support in these ways [kb97c1939d475]:\n- **In the app:** Help → Contact support. This is the fastest option and includes your workspace details.\n- **Email:** support@example.com\n\nThe team works Monday to Friday, 9:00–17:00 Central European Time, except Polish public holidays [kf5edb95de6c6]. For service status and incidents, see https://example.com/status [kb97c1939d475].",
+       "withTheAnswer": false,
+       "replies": 2,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": 3139,
+       "usd": 0.008203
+      },
+      {
+       "text": "Where is our data stored?",
+       "answer": "All customer data is stored in the European Union, in data centres in Frankfurt (primary) and Amsterdam (backup). It's encrypted in transit (TLS 1.3) and at rest (AES-256) [kf6e526178896].",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": 2884,
+       "usd": 0.007518
+      },
+      {
+       "text": "Can I pay yearly?",
+       "answer": "Yes, you can pay yearly, and it saves you 20% on the Team and Business plans [kd78b94275eb8]. If you cancel a yearly plan within 30 days of payment, you get a full refund [k622d78897f94].",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": 2984,
+       "usd": 0.008084
+      },
+      {
+       "text": "Do you offer SSO?",
+       "answer": "Yes. SAML single sign-on works with Okta, Microsoft Entra ID and Google Workspace on the Business plan [k720794b2780d]. That plan costs €15 per user per month, excluding VAT [k17ec148968d9].",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": 3032,
+       "usd": 0.007989
+      }
+     ]
+    },
+    "after": {
+     "offeredAndAnswered": "2 of 5",
+     "lostAnswers": 3,
+     "medianFirstTextMs": -1,
+     "usd": 0.04152,
+     "runs": [
+      {
+       "text": "What plans do you have?",
+       "answer": "",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": false,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": -1,
+       "usd": 0.010409
+      },
+      {
+       "text": "How can I reach support?",
+       "answer": "",
+       "withTheAnswer": false,
+       "replies": 2,
+       "answered": false,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": -1,
+       "usd": 0.008722
+      },
+      {
+       "text": "Where is our data stored?",
+       "answer": "All customer data is stored in the European Union, in data centres in Frankfurt (primary) and Amsterdam (backup). It's encrypted in transit (TLS 1.3) and at rest (AES-256) [kf6e526178896].",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 2294,
+       "usd": 0.007111
+      },
+      {
+       "text": "Can I pay yearly?",
+       "answer": "Yes, you can pay yearly, and it saves you 20% on the Team and Business plans [kd78b94275eb8]. If you cancel a yearly plan within 30 days of payment, you get a full refund [k622d78897f94].",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 1941,
+       "usd": 0.006868
+      },
+      {
+       "text": "Do you offer SSO?",
+       "answer": "",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": false,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": -1,
+       "usd": 0.008407
+      }
+     ]
+    }
+   }
+  },
+  "opus": {
+   "at": "2026-12-25T12:33:48.158Z",
+   "model": "claude-opus-5-6",
+   "usd": 0.17229,
+   "result": {
+    "first": {
+     "offeredAndAnswered": "5 of 5",
+     "lostAnswers": 0,
+     "medianFirstTextMs": 3947,
+     "usd": 0.08391,
+     "runs": [
+      {
+       "text": "What plans do you have?",
+       "answer": "Brightloop has three plans (prices in euros, excluding VAT) [k17ec148968d9]:\n\n| Plan | Price | Users | Highlights |\n| --- | --- | --- | --- |\n| **Free** | €0 | Up to 3 | Unlimited projects, 1 GB storage, board and list views |\n| **Team** | €8 per user/month | Up to 50 | Timeline view, guest access, 100 GB storage |\n| **Business** | €15 per user/month | Unlimited | SSO (SAML), audit log, 1 TB storage, priority support |\n\nPaying yearly saves 20% on Team and Business, and both start with a 14-day free trial, no card needed [kd78b94275eb8].\n\nHow many people would be using it? I can help you find the right fit.",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": 4618,
+       "usd": 0.019776
+      },
+      {
+       "text": "How can I reach support?",
+       "answer": "You can reach Brightloop support in two ways:\n\n- **In the app:** go to **Help → Contact support**. This is the fastest option and includes your workspace details [kb97c1939d475].\n- **By email:** support@example.com [kb97c1939d475]\n\nThe team works Monday to Friday, 9:00–17:00 Central European Time, except on Polish public holidays [kf5edb95de6c6].\n\nIf you think there may be an outage, check https://example.com/status first [kb97c1939d475].",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": 3947,
+       "usd": 0.01714
+      },
+      {
+       "text": "Where is our data stored?",
+       "answer": "All customer data is stored in the European Union, in data centres in Frankfurt (primary) and Amsterdam (backup). It is encrypted in transit (TLS 1.3) and at rest (AES-256). [kf6e526178896]",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": 3393,
+       "usd": 0.015076
+      },
+      {
+       "text": "Can I pay yearly?",
+       "answer": "Yes, you can. Paying yearly saves 20% on the Team and Business plans [kd78b94275eb8]. If you cancel a yearly plan within 30 days of payment, you get a full refund [k622d78897f94].\n\nEvery paid plan also starts with a 14-day free trial, with no card needed [kd78b94275eb8].",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": 3522,
+       "usd": 0.015516
+      },
+      {
+       "text": "Do you offer SSO?",
+       "answer": "Yes, SAML single sign-on is available on the Business plan, with support for Okta, Microsoft Entra ID and Google Workspace [k720794b2780d]. Business costs €15 per user per month, excluding VAT [k17ec148968d9].",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": 5941,
+       "usd": 0.016399
+      }
+     ]
+    },
+    "after": {
+     "offeredAndAnswered": "2 of 5",
+     "lostAnswers": 3,
+     "medianFirstTextMs": -1,
+     "usd": 0.08839,
+     "runs": [
+      {
+       "text": "What plans do you have?",
+       "answer": "If you need a specific feature, such as SSO or guest access, let me know that too.",
+       "withTheAnswer": false,
+       "replies": 4,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": 5653,
+       "usd": 0.022589
+      },
+      {
+       "text": "How can I reach support?",
+       "answer": "",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": false,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": -1,
+       "usd": 0.016641
+      },
+      {
+       "text": "Where is our data stored?",
+       "answer": "All customer data is stored in the European Union, in data centres in Frankfurt (primary) and Amsterdam (backup). It is encrypted in transit (TLS 1.3) and at rest (AES-256) [kf6e526178896].",
+       "withTheAnswer": true,
+       "replies": 3,
+       "answered": true,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 2,
+       "stop": "tool_use",
+       "firstTextMs": 2409,
+       "usd": 0.014117
+      },
+      {
+       "text": "Can I pay yearly?",
+       "answer": "",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": false,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": -1,
+       "usd": 0.017199
+      },
+      {
+       "text": "Do you offer SSO?",
+       "answer": "",
+       "withTheAnswer": false,
+       "replies": 3,
+       "answered": false,
+       "calls": [
+        "search_knowledge",
+        "suggest_replies"
+       ],
+       "steps": 3,
+       "stop": "end_turn",
+       "firstTextMs": -1,
+       "usd": 0.017842
+      }
+     ]
+    }
+   }
+  }
+ },
+ "citations": {
+  "haiku": {
+   "at": "2026-12-25T12:16:02.076Z",
+   "model": "claude-haiku-5-5",
+   "usd": 0.00461,
+   "result": {
+    "markers": {
+     "citedWhenKnown": "4 of 4",
+     "invented": 0,
+     "medianFirstTextMs": 2055,
+     "usd": 0.00171,
+     "runs": [
+      {
+       "text": "How much is the Business plan, and what does it include?",
+       "known": true,
+       "searched": true,
+       "cited": 4,
+       "invented": 0,
+       "answer": "The Business plan costs **€15 per user per month** (excluding VAT), and it has unlimited users. It includes SSO (SAML), an audit log, 1 TB of storage, and priority support [k17ec148968d9].\n\nPaying yearly saves 20% on Business [kd78b94275eb8]. Every paid plan starts with a 14-day free trial that doesn't require a card [kd78b94275eb8]. Registered non-profits and schools get 50% off through the support team [kbe4033364c5f].",
+       "steps": 2,
+       "firstTextMs": 5927,
+       "outputTokens": 227,
+       "usd": 0.000329
+      },
+      {
+       "text": "Where is our data stored, and is it encrypted?",
+       "known": true,
+       "searched": true,
+       "cited": 3,
+       "invented": 0,
+       "answer": "Your data is stored in the European Union, in data centres in Frankfurt (primary) and Amsterdam (backup) [kf6e526178896]. It is encrypted both in transit (TLS 1.3) and at rest (AES-256) [kf6e526178896].\n\nDatabases are backed up daily and kept for 35 days, with monthly restore tests [k0e12c7319c08].",
+       "steps": 2,
+       "firstTextMs": 1943,
+       "outputTokens": 191,
+       "usd": 0.000291
+      },
+      {
+       "text": "When is support open?",
+       "known": true,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "The documents I searched don't state support opening hours. They do describe first-response times by plan:\n\n- **Free:** community forum only\n- **Team:** within 1 business day\n- **Business:** within 4 business hours [keaa327c9bb44]\n\nI don't have the support opening hours, so please check the Brightloop website or contact the support team directly for those.",
+       "steps": 2,
+       "firstTextMs": 2055,
+       "outputTokens": 211,
+       "usd": 0.000318
+      },
+      {
+       "text": "What happens to our data after we cancel?",
+       "known": true,
+       "searched": true,
+       "cited": 3,
+       "invented": 0,
+       "answer": "I'm sorry, but my documents don't say what happens to your data after you cancel. I couldn't find a policy on account cancellation, data deletion, or retention periods.\n\nHere is what the documents do say about data handling:\n\n- **Storage:** All customer data is stored in the EU, in Frankfurt (primary) and Amsterdam (backup). Data is encrypted in transit and at rest. [kf6e526178896]\n- **Backups:** Databases are backed up daily and kept for 35 days. [k0e12c7319c08]\n- **GDPR:** Brightloop signs a GDPR data processing agreement with every paying customer on request. [k0c9458f8c21a]\n\nFor the answer about cancellation, please contact Brightloop support or your account representative. For security or privacy questions, you can also write to security@example.com.",
+       "steps": 3,
+       "firstTextMs": 2930,
+       "outputTokens": 409,
+       "usd": 0.000464
+      },
+      {
+       "text": "Do you have an office in Berlin?",
+       "known": false,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "I couldn't find any information about a Berlin office in the Brightloop documents I have access to, so I can't confirm whether there is one. The closest details I found are about support hours: the support team works Monday to Friday, 9:00–17:00 Central European Time, except Polish public holidays [kf5edb95de6c6]. For questions about office locations, please contact the Brightloop team directly.",
+       "steps": 2,
+       "firstTextMs": 1813,
+       "outputTokens": 184,
+       "usd": 0.000306
+      }
+     ]
+    },
+    "search_result": {
+     "citedWhenKnown": "4 of 4",
+     "invented": 0,
+     "medianFirstTextMs": 2158,
+     "usd": 0.00291,
+     "runs": [
+      {
+       "text": "How much is the Business plan, and what does it include?",
+       "known": true,
+       "searched": true,
+       "cited": 2,
+       "invented": 0,
+       "answer": "The Business plan costs €15 per user per month, excluding VAT. All prices are in euros and exclude VAT. It has unlimited users, and its listed features are SSO (SAML), an audit log, 1 TB of storage, and priority support.\n\nSome related details: paying yearly lowers the price by 20% on Team and Business. Every paid plan starts with a 14-day free trial; no card is needed to start it. Registered non-profits and schools can get 50% off the Business plan by contacting the support team with proof of status.",
+       "steps": 2,
+       "firstTextMs": 6107,
+       "outputTokens": 308,
+       "usd": 0.00059
+      },
+      {
+       "text": "Where is our data stored, and is it encrypted?",
+       "known": true,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "Your data is stored in the European Union. All customer data is stored in the European Union, in data centres in Frankfurt (primary) and Amsterdam (backup).\n\nYes, it is encrypted both in transit and at rest. The documentation describes TLS 1.3 for data moving between you and Brightloop, and AES-256 for data kept on our servers.\n\nIf you need more detail, the documentation also mentions that a GDPR data processing agreement is available to paying customers on request, and that daily database backups are kept for 35 days.",
+       "steps": 2,
+       "firstTextMs": 2158,
+       "outputTokens": 296,
+       "usd": 0.000565
+      },
+      {
+       "text": "When is support open?",
+       "known": true,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "Brightloop's support team works Monday to Friday, 9:00–17:00 Central European Time, except Polish public holidays.",
+       "steps": 2,
+       "firstTextMs": 2117,
+       "outputTokens": 116,
+       "usd": 0.000484
+      },
+      {
+       "text": "What happens to our data after we cancel?",
+       "known": true,
+       "searched": true,
+       "cited": 2,
+       "invented": 0,
+       "answer": "I couldn't find a document that describes what happens to your data after you cancel, so I can't give you a confirmed answer. I also don't want to guess about deletion timing.\n\nThe closest related information is in the security documentation. Customer data is held in the EU, and the backup policy is described as follows: Databases are backed up every day and kept for 35 days. That shows how long backups persist, but it doesn't say whether it applies after an account closes.\n\nFor a definitive answer, please contact Brightloop support or the security team at security@example.com. If you need a formal data processing agreement, Brightloop signs a GDPR data processing agreement (DPA) with every paying customer on request.",
+       "steps": 3,
+       "firstTextMs": 3756,
+       "outputTokens": 444,
+       "usd": 0.000736
+      },
+      {
+       "text": "Do you have an office in Berlin?",
+       "known": false,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "I couldn't find any information about a Berlin office in the Brightloop documents I have access to. The results I found cover pricing, security and compliance, and support hours, but nothing on office locations. For details on where Brightloop's offices are, please contact the support team, who work Monday to Friday, 9:00–17:00 Central European Time, except Polish public holidays.",
+       "steps": 2,
+       "firstTextMs": 2080,
+       "outputTokens": 196,
+       "usd": 0.000532
+      }
+     ]
+    }
+   }
+  },
+  "sonnet": {
+   "at": "2026-12-25T12:25:35.654Z",
+   "model": "claude-sonnet-5-6",
+   "usd": 0.08987,
+   "result": {
+    "markers": {
+     "citedWhenKnown": "4 of 4",
+     "invented": 0,
+     "medianFirstTextMs": 1869,
+     "usd": 0.03149,
+     "runs": [
+      {
+       "text": "How much is the Business plan, and what does it include?",
+       "known": true,
+       "searched": true,
+       "cited": 3,
+       "invented": 0,
+       "answer": "The Business plan costs **€15 per user per month**, excluding VAT. It includes [k17ec148968d9]:\n- Unlimited users\n- SSO (SAML)\n- Audit log\n- 1 TB storage\n- Priority support\n\nPaying yearly saves 20%, and there's a 14-day free trial with no card needed to start. Seats are billed per active user, and guests are free [kd78b94275eb8]. Registered non-profits and schools get 50% off Business by applying through support with proof of status [kbe4033364c5f].",
+       "steps": 2,
+       "firstTextMs": 2486,
+       "outputTokens": 233,
+       "usd": 0.006516
+      },
+      {
+       "text": "Where is our data stored, and is it encrypted?",
+       "known": true,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "Your data is stored in the European Union, in data centres in Frankfurt (primary) and Amsterdam (backup). It is encrypted both in transit (TLS 1.3) and at rest (AES-256) [kf6e526178896].",
+       "steps": 2,
+       "firstTextMs": 1869,
+       "outputTokens": 135,
+       "usd": 0.005463
+      },
+      {
+       "text": "When is support open?",
+       "known": true,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "Brightloop support is open Monday to Friday, 9:00–17:00 Central European Time, except on Polish public holidays [kf5edb95de6c6].",
+       "steps": 2,
+       "firstTextMs": 1640,
+       "outputTokens": 108,
+       "usd": 0.005087
+      },
+      {
+       "text": "What happens to our data after we cancel?",
+       "known": true,
+       "searched": true,
+       "cited": 3,
+       "invented": 0,
+       "answer": "The documents I found don't say what happens to your data when you **cancel a plan**. Cancelling is done in **Settings → Billing** [k622d78897f94], and it is documented separately from deleting a workspace.\n\nHere is what they do say:\n\n- **Deleting a workspace:** a workspace owner can do this in **Settings → Workspace → Delete**. The data is kept for 30 days in case you change your mind, then permanently deleted [k1e393c85dfc5].\n- **Backups:** databases are backed up daily, and backups are kept for 35 days [k0e12c7319c08]. The documents don't say how this relates to the 30-day deletion period.\n\nIf you want your data removed, don't assume that cancelling alone will do it. Please check with Brightloop support before you cancel or delete anything.",
+       "steps": 3,
+       "firstTextMs": 4324,
+       "outputTokens": 432,
+       "usd": 0.009269
+      },
+      {
+       "text": "Do you have an office in Berlin?",
+       "known": false,
+       "searched": true,
+       "cited": 0,
+       "invented": 0,
+       "answer": "I don't know whether Brightloop has an office in Berlin. I searched the documents and found no information about office locations.",
+       "steps": 2,
+       "firstTextMs": 1818,
+       "outputTokens": 98,
+       "usd": 0.005153
+      }
+     ]
+    },
+    "search_result": {
+     "citedWhenKnown": "4 of 4",
+     "invented": 0,
+     "medianFirstTextMs": 2483,
+     "usd": 0.05839,
+     "runs": [
+      {
+       "text": "How much is the Business plan, and what does it include?",
+       "known": true,
+       "searched": true,
+       "cited": 8,
+       "invented": 0,
+       "answer": "The Business plan will cost you €15 per user per month, before VAT.\n\nOn it, you get:\n- **Users:** no cap on team size\n- **Security and oversight:** SAML-based single sign-on, plus an audit log\n- **Storage and help:** a 1 TB allowance, with your support requests handled first\n\nAlso worth knowing:\n- You can cut the price by a fifth if you choose annual billing.\n- You can try it for two weeks at no cost, without entering card details.\n- Your bill counts only active users, and you pay nothing for guests.\n- Schools and registered non-profits qualify for half price once they send proof of status to the support team.",
+       "steps": 2,
+       "firstTextMs": 3806,
+       "outputTokens": 425,
+       "usd": 0.01296
+      },
+      {
+       "text": "Where is our data stored, and is it encrypted?",
+       "known": true,
+       "searched": true,
+       "cited": 2,
+       "invented": 0,
+       "answer": "Your data stays within the EU: Frankfurt hosts the main data centre, while Amsterdam serves as the fallback.\n\nYes, it's encrypted. You get TLS 1.3 protection while information travels, and AES-256 covers it while it sits on disk.",
+       "steps": 2,
+       "firstTextMs": 2483,
+       "outputTokens": 197,
+       "usd": 0.010609
+      },
+      {
+       "text": "When is support open?",
+       "known": true,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "Brightloop's support team is available on weekdays (Mon–Fri) from 9 a.m. to 5 p.m. CET, with Polish public holidays being days off.",
+       "steps": 2,
+       "firstTextMs": 1997,
+       "outputTokens": 129,
+       "usd": 0.009797
+      },
+      {
+       "text": "What happens to our data after we cancel?",
+       "known": true,
+       "searched": true,
+       "cited": 2,
+       "invented": 0,
+       "answer": "The documents I found don't say what happens to your data when you cancel a subscription. They cover cancelling and deleting a workspace separately, so please don't assume that cancelling erases anything.\n\n- **Deleting a workspace:** if you're an owner and want the data removed, you have a 30-day window to reverse that choice, after which erasure is irreversible. The option is under Settings → Workspace → Delete.\n- **Backups:** Brightloop's daily database copies remain available for 35 days. The documents don't say how this interacts with workspace deletion.\n\nFor a definite answer about cancellation, please ask Brightloop support. If you need to keep any of your data, I'd confirm how to do that before deleting the workspace.",
+       "steps": 3,
+       "firstTextMs": 5163,
+       "outputTokens": 456,
+       "usd": 0.014642
+      },
+      {
+       "text": "Do you have an office in Berlin?",
+       "known": false,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "I don't know whether Brightloop has an office in Berlin, as the documents I found don't mention any office locations.\n\nIf it helps, the support team's hours are 9:00–17:00 CET on weekdays, excluding Polish public holidays.",
+       "steps": 2,
+       "firstTextMs": 2284,
+       "outputTokens": 170,
+       "usd": 0.010377
+      }
+     ]
+    }
+   }
+  },
+  "opus": {
+   "at": "2026-12-25T12:34:24.520Z",
+   "model": "claude-opus-5-6",
+   "usd": 0.19953,
+   "result": {
+    "markers": {
+     "citedWhenKnown": "4 of 4",
+     "invented": 0,
+     "medianFirstTextMs": 3089,
+     "usd": 0.07158,
+     "runs": [
+      {
+       "text": "How much is the Business plan, and what does it include?",
+       "known": true,
+       "searched": true,
+       "cited": 6,
+       "invented": 0,
+       "answer": "The **Business plan** costs **€15 per user per month**, excluding VAT [k17ec148968d9]. Paying yearly saves 20% [kd78b94275eb8].\n\nIt includes [k17ec148968d9]:\n- Unlimited users\n- SSO (SAML)\n- Audit log\n- 1 TB storage\n- Priority support\n\n**Also good to know:**\n- It starts with a 14-day free trial, with no card needed [kd78b94275eb8].\n- Seats are billed per active user, and guests are free [kd78b94275eb8].\n- Registered non-profits and schools get 50% off by applying through the support team with proof of status [kbe4033364c5f].",
+       "steps": 2,
+       "firstTextMs": 3089,
+       "outputTokens": 279,
+       "usd": 0.013952
+      },
+      {
+       "text": "Where is our data stored, and is it encrypted?",
+       "known": true,
+       "searched": true,
+       "cited": 2,
+       "invented": 0,
+       "answer": "Your data is stored in the European Union, in data centres in Frankfurt (primary) and Amsterdam (backup). And yes, it is encrypted both in transit (TLS 1.3) and at rest (AES-256) [kf6e526178896].\n\nDatabases are also backed up daily, and the backups are kept for 35 days [k0e12c7319c08].",
+       "steps": 2,
+       "firstTextMs": 2338,
+       "outputTokens": 174,
+       "usd": 0.011707
+      },
+      {
+       "text": "When is support open?",
+       "known": true,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "Brightloop support is open Monday to Friday, 9:00–17:00 Central European Time, except on Polish public holidays [kf5edb95de6c6].",
+       "steps": 2,
+       "firstTextMs": 1910,
+       "outputTokens": 108,
+       "usd": 0.010175
+      },
+      {
+       "text": "What happens to our data after we cancel?",
+       "known": true,
+       "searched": true,
+       "cited": 2,
+       "invented": 0,
+       "answer": "The documents I can search don't say what happens to your data when you only cancel your plan, so I can't confirm whether or how long it is kept in that case.\n\nThey do cover deleting a workspace, which is a separate step:\n\n- **Deletion:** A workspace owner can delete it in **Settings → Workspace → Delete**. Data is kept for 30 days in case you change your mind, then permanently deleted [k1e393c85dfc5].\n- **Backups:** Databases are backed up daily and backups are kept for 35 days [k0e12c7319c08]. The documents don't say how this interacts with the 30-day deletion period.\n\nIf you want your data removed, delete the workspace rather than relying on cancellation alone. If you need to keep access to your data, please check with Brightloop support before cancelling.",
+       "steps": 3,
+       "firstTextMs": 5100,
+       "outputTokens": 441,
+       "usd": 0.021066
+      },
+      {
+       "text": "Do you have an office in Berlin?",
+       "known": false,
+       "searched": true,
+       "cited": 2,
+       "invented": 0,
+       "answer": "I'm sorry, but I don't know. The documents I can search don't mention a Berlin office or any other office locations.\n\nTo find out, you can email the support team at support@example.com or use **Help → Contact support** in the app [kb97c1939d475]. They work Monday to Friday, 9:00–17:00 Central European Time, except Polish public holidays [kf5edb95de6c6].",
+       "steps": 3,
+       "firstTextMs": 3938,
+       "outputTokens": 254,
+       "usd": 0.014683
+      }
+     ]
+    },
+    "search_result": {
+     "citedWhenKnown": "4 of 4",
+     "invented": 0,
+     "medianFirstTextMs": 4057,
+     "usd": 0.12795,
+     "runs": [
+      {
+       "text": "How much is the Business plan, and what does it include?",
+       "known": true,
+       "searched": true,
+       "cited": 9,
+       "invented": 0,
+       "answer": "You'd pay €15 a month for each user on Business, before VAT.\n\nIt includes:\n- No cap on the number of users\n- SAML single sign-on (SSO)\n- An audit log\n- 1 TB of storage\n- Priority support\n\nWays to pay less:\n- **Annual billing:** your cost drops by 20% if you choose this option.\n- **Non-profits and schools:** half price is available if you're registered; send our support team proof of your status.\n\nYou can try it for 14 days first without entering card details.",
+       "steps": 2,
+       "firstTextMs": 4372,
+       "outputTokens": 404,
+       "usd": 0.025499
+      },
+      {
+       "text": "Where is our data stored, and is it encrypted?",
+       "known": true,
+       "searched": true,
+       "cited": 2,
+       "invented": 0,
+       "answer": "Yes, it's encrypted, and it stays within the EU.\n\n- **Location:** Brightloop uses a primary data centre in Frankfurt and a backup site in Amsterdam, so nothing you store leaves the EU.\n- **Encryption:** TLS 1.3 protects your data while it travels, and AES-256 covers it once saved.",
+       "steps": 2,
+       "firstTextMs": 3462,
+       "outputTokens": 276,
+       "usd": 0.025339
+      },
+      {
+       "text": "When is support open?",
+       "known": true,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "You can reach us on weekdays from 9:00 to 17:00 CET; we're closed at weekends and on public holidays in Poland.",
+       "steps": 2,
+       "firstTextMs": 2084,
+       "outputTokens": 119,
+       "usd": 0.019394
+      },
+      {
+       "text": "What happens to our data after we cancel?",
+       "known": true,
+       "searched": true,
+       "cited": 3,
+       "invented": 0,
+       "answer": "Our documentation doesn't say what happens to your data when you only cancel your subscription, so I can't confirm whether or how long it is kept in that case.\n\nIt does cover deleting a workspace, which is a separate step:\n\n- **How to delete:** You'll find this option under **Settings → Workspace → Delete**, and only owners can use it.\n- **Afterwards:** A 30-day grace period applies, after which nothing can be recovered.\n- **Backups:** Each daily database copy expires after 35 days. The documentation doesn't say how this affects data from deleted workspaces.\n\nIf you need certainty before cancelling, please ask Brightloop support to confirm the retention terms, and save a copy of anything important first.",
+       "steps": 3,
+       "firstTextMs": 5979,
+       "outputTokens": 490,
+       "usd": 0.033291
+      },
+      {
+       "text": "Do you have an office in Berlin?",
+       "known": false,
+       "searched": true,
+       "cited": 1,
+       "invented": 0,
+       "answer": "I'm sorry, but I don't know. Our documents don't mention a Berlin office or list any office addresses.\n\nThe support team should be able to tell you. You can write to support@example.com, or use **Help → Contact support** in the app, which is the quickest route.",
+       "steps": 3,
+       "firstTextMs": 4057,
+       "outputTokens": 258,
+       "usd": 0.024422
+      }
+     ]
+    }
+   }
+  }
+ },
+ "limit": {
+  "haiku": {
+   "at": "2026-12-25T12:17:58.753Z",
+   "model": "claude-haiku-5-5",
+   "usd": 0.01318,
+   "result": {
+    "low, 1024": {
+     "empty": 0,
+     "cut": 0,
+     "above1024": 0,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 295,
+       "thinkingTokens": 124,
+       "usd": 0.000407
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 418,
+       "thinkingTokens": 54,
+       "usd": 0.000448
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 645,
+       "thinkingTokens": 198,
+       "usd": 0.000714
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 799,
+       "thinkingTokens": 208,
+       "usd": 0.000811
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 720,
+       "thinkingTokens": 439,
+       "usd": 0.000735
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 431,
+       "thinkingTokens": 70,
+       "usd": 0.000438
+      }
+     ]
+    },
+    "low, 4096": {
+     "empty": 0,
+     "cut": 0,
+     "above1024": 0,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 291,
+       "thinkingTokens": 99,
+       "usd": 0.000278
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 385,
+       "thinkingTokens": 80,
+       "usd": 0.000478
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 949,
+       "thinkingTokens": 385,
+       "usd": 0.000741
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 577,
+       "thinkingTokens": 162,
+       "usd": 0.000556
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 909,
+       "thinkingTokens": 526,
+       "usd": 0.000705
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 479,
+       "thinkingTokens": 130,
+       "usd": 0.000338
+      }
+     ]
+    },
+    "medium, 1024": {
+     "empty": 0,
+     "cut": 1,
+     "above1024": 0,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 380,
+       "thinkingTokens": 149,
+       "usd": 0.000323
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 488,
+       "thinkingTokens": 101,
+       "usd": 0.000543
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 922,
+       "thinkingTokens": 329,
+       "usd": 0.000722
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 790,
+       "thinkingTokens": 341,
+       "usd": 0.00068
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": true,
+       "mostOutputTokens": 1024,
+       "thinkingTokens": 668,
+       "usd": 0.000768
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 354,
+       "thinkingTokens": 37,
+       "usd": 0.00038
+      }
+     ]
+    },
+    "medium, 4096": {
+     "empty": 0,
+     "cut": 0,
+     "above1024": 1,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 291,
+       "thinkingTokens": 73,
+       "usd": 0.000273
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 420,
+       "thinkingTokens": 60,
+       "usd": 0.00049
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 1029,
+       "thinkingTokens": 465,
+       "usd": 0.000796
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 614,
+       "thinkingTokens": 111,
+       "usd": 0.00043
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 954,
+       "thinkingTokens": 679,
+       "usd": 0.000733
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 384,
+       "thinkingTokens": 71,
+       "usd": 0.000393
+      }
+     ]
+    }
+   }
+  },
+  "sonnet": {
+   "at": "2026-12-25T12:31:02.568Z",
+   "model": "claude-sonnet-5-6",
+   "usd": 0.23248,
+   "result": {
+    "low, 1024": {
+     "empty": 0,
+     "cut": 0,
+     "above1024": 0,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 270,
+       "thinkingTokens": 21,
+       "usd": 0.005155
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 409,
+       "thinkingTokens": 61,
+       "usd": 0.00876
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 589,
+       "thinkingTokens": 56,
+       "usd": 0.010345
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 404,
+       "thinkingTokens": 52,
+       "usd": 0.011179
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 593,
+       "thinkingTokens": 172,
+       "usd": 0.006968
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 516,
+       "thinkingTokens": 18,
+       "usd": 0.011105
+      }
+     ]
+    },
+    "low, 4096": {
+     "empty": 0,
+     "cut": 0,
+     "above1024": 0,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 267,
+       "thinkingTokens": 25,
+       "usd": 0.005112
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 472,
+       "thinkingTokens": 27,
+       "usd": 0.01121
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 617,
+       "thinkingTokens": 80,
+       "usd": 0.010738
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 333,
+       "thinkingTokens": 66,
+       "usd": 0.010609
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 617,
+       "thinkingTokens": 170,
+       "usd": 0.008753
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 550,
+       "thinkingTokens": 42,
+       "usd": 0.010682
+      }
+     ]
+    },
+    "medium, 1024": {
+     "empty": 0,
+     "cut": 0,
+     "above1024": 0,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 261,
+       "thinkingTokens": 31,
+       "usd": 0.005102
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 446,
+       "thinkingTokens": 52,
+       "usd": 0.011025
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 688,
+       "thinkingTokens": 140,
+       "usd": 0.011285
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 465,
+       "thinkingTokens": 114,
+       "usd": 0.011666
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 657,
+       "thinkingTokens": 226,
+       "usd": 0.01107
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 562,
+       "thinkingTokens": 58,
+       "usd": 0.01133
+      }
+     ]
+    },
+    "medium, 4096": {
+     "empty": 0,
+     "cut": 0,
+     "above1024": 0,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 245,
+       "thinkingTokens": 28,
+       "usd": 0.003454
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 464,
+       "thinkingTokens": 35,
+       "usd": 0.011105
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 676,
+       "thinkingTokens": 90,
+       "usd": 0.011373
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 525,
+       "thinkingTokens": 119,
+       "usd": 0.012299
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 753,
+       "thinkingTokens": 227,
+       "usd": 0.01148
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 526,
+       "thinkingTokens": 18,
+       "usd": 0.010677
+      }
+     ]
+    }
+   }
+  },
+  "opus": {
+   "at": "2026-12-25T12:36:46.212Z",
+   "model": "claude-opus-5-6",
+   "usd": 0.53039,
+   "result": {
+    "low, 1024": {
+     "empty": 0,
+     "cut": 0,
+     "above1024": 0,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 258,
+       "thinkingTokens": 0,
+       "usd": 0.019749
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 381,
+       "thinkingTokens": 0,
+       "usd": 0.025932
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 649,
+       "thinkingTokens": 44,
+       "usd": 0.031435
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 408,
+       "thinkingTokens": 17,
+       "usd": 0.030917
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 450,
+       "thinkingTokens": 108,
+       "usd": 0.023822
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 516,
+       "thinkingTokens": 0,
+       "usd": 0.029412
+      }
+     ]
+    },
+    "low, 4096": {
+     "empty": 0,
+     "cut": 0,
+     "above1024": 0,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 244,
+       "thinkingTokens": 0,
+       "usd": 0.00804
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 419,
+       "thinkingTokens": 0,
+       "usd": 0.021286
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 659,
+       "thinkingTokens": 80,
+       "usd": 0.026311
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 368,
+       "thinkingTokens": 0,
+       "usd": 0.019068
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 473,
+       "thinkingTokens": 100,
+       "usd": 0.018771
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 518,
+       "thinkingTokens": 0,
+       "usd": 0.02728
+      }
+     ]
+    },
+    "medium, 1024": {
+     "empty": 0,
+     "cut": 0,
+     "above1024": 0,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 253,
+       "thinkingTokens": 0,
+       "usd": 0.014439
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 398,
+       "thinkingTokens": 0,
+       "usd": 0.020691
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 668,
+       "thinkingTokens": 79,
+       "usd": 0.026491
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 423,
+       "thinkingTokens": 11,
+       "usd": 0.026506
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 491,
+       "thinkingTokens": 117,
+       "usd": 0.019131
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 535,
+       "thinkingTokens": 29,
+       "usd": 0.02461
+      }
+     ]
+    },
+    "medium, 4096": {
+     "empty": 0,
+     "cut": 0,
+     "above1024": 0,
+     "of": 6,
+     "runs": [
+      {
+       "text": "Which plan fits a team of 40 that needs SSO, and what does it cost per year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 226,
+       "thinkingTokens": 20,
+       "usd": 0.013924
+      },
+      {
+       "text": "Compare all your plans in a table with prices, limits and support.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 342,
+       "thinkingTokens": 0,
+       "usd": 0.020061
+      },
+      {
+       "text": "Write an email to my manager on why we should switch to Brightloop, with the cost for 25 people.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 677,
+       "thinkingTokens": 75,
+       "usd": 0.018103
+      },
+      {
+       "text": "Explain step by step how to cancel, export our data and have it deleted.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 430,
+       "thinkingTokens": 35,
+       "usd": 0.020828
+      },
+      {
+       "text": "Three teams of 7, 9 and 14 people join at different times: in January, April and September. What do we pay on the Business plan in the first year?",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 473,
+       "thinkingTokens": 85,
+       "usd": 0.018821
+      },
+      {
+       "text": "Is our data safe with you? List everything you know about security.",
+       "empty": false,
+       "cut": false,
+       "mostOutputTokens": 552,
+       "thinkingTokens": 0,
+       "usd": 0.024765
+      }
+     ]
+    }
+   }
+  }
+ },
+ "conversation": {
+  "haiku": {
+   "at": "2026-12-25T12:22:43.681Z",
+   "model": "claude-haiku-5-5",
+   "usd": 0.00345,
+   "result": {
+    "usd": 0.003457,
+    "cacheHitRatio": 0.958,
+    "storedBytes": 79376,
+    "nativeBytes": 57861,
+    "medianFirstTextMs": 913,
+    "total": {
+     "inputTokens": 130130,
+     "cachedInputTokens": 124686,
+     "cacheWriteTokens": 5348,
+     "outputTokens": 3060,
+     "reasoningTokens": 455
+    },
+    "turns": [
+     {
+      "text": "Hi!",
+      "calls": [
+       "suggest_replies"
+      ],
+      "stop": "tool_use",
+      "firstTextMs": 824,
+      "usage": {
+       "inputTokens": 1445,
+       "cachedInputTokens": 1441,
+       "cacheWriteTokens": 0,
+       "outputTokens": 125,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000077
+     },
+     {
+      "text": "What plans do you have?",
+      "calls": [
+       "search_knowledge",
+       "suggest_replies"
+      ],
+      "stop": "tool_use",
+      "firstTextMs": 1783,
+      "usage": {
+       "inputTokens": 3846,
+       "cachedInputTokens": 3840,
+       "cacheWriteTokens": 0,
+       "outputTokens": 360,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000219
+     },
+     {
+      "text": "How much is the Business plan per month?",
+      "calls": [
+       "suggest_replies"
+      ],
+      "stop": "tool_use",
+      "firstTextMs": 1468,
+      "usage": {
+       "inputTokens": 2581,
+       "cachedInputTokens": 2224,
+       "cacheWriteTokens": 353,
+       "outputTokens": 247,
+       "reasoningTokens": 106
+      },
+      "usd": 0.00019
+     },
+     {
+      "text": "And how much is that in PLN?",
+      "calls": [
+       "get_exchange_rate"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 1726,
+      "usage": {
+       "inputTokens": 5892,
+       "cachedInputTokens": 5454,
+       "cacheWriteTokens": 432,
+       "outputTokens": 167,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000193
+     },
+     {
+      "text": "What time is it in Warsaw right now?",
+      "calls": [
+       "get_current_time"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 1724,
+      "usage": {
+       "inputTokens": 6359,
+       "cachedInputTokens": 6123,
+       "cacheWriteTokens": 230,
+       "outputTokens": 96,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000139
+     },
+     {
+      "text": "Is support open now?",
+      "calls": [
+       "search_knowledge"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 1811,
+      "usage": {
+       "inputTokens": 7144,
+       "cachedInputTokens": 6522,
+       "cacheWriteTokens": 616,
+       "outputTokens": 329,
+       "reasoningTokens": 57
+      },
+      "usd": 0.000307
+     },
+     {
+      "text": "How can I reach support?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 877,
+      "usage": {
+       "inputTokens": 4123,
+       "cachedInputTokens": 3855,
+       "cacheWriteTokens": 264,
+       "outputTokens": 156,
+       "reasoningTokens": 30
+      },
+      "usd": 0.00015
+     },
+     {
+      "text": "Where is our data stored?",
+      "calls": [
+       "search_knowledge"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 1527,
+      "usage": {
+       "inputTokens": 8958,
+       "cachedInputTokens": 8406,
+       "cacheWriteTokens": 546,
+       "outputTokens": 168,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000237
+     },
+     {
+      "text": "Is Brightloop GDPR compliant?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 913,
+      "usage": {
+       "inputTokens": 4794,
+       "cachedInputTokens": 4665,
+       "cacheWriteTokens": 125,
+       "outputTokens": 164,
+       "reasoningTokens": 55
+      },
+      "usd": 0.000145
+     },
+     {
+      "text": "Do you offer SSO?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 808,
+      "usage": {
+       "inputTokens": 4971,
+       "cachedInputTokens": 4790,
+       "cacheWriteTokens": 177,
+       "outputTokens": 35,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000088
+     },
+     {
+      "text": "Which plan has SSO?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 634,
+      "usage": {
+       "inputTokens": 5019,
+       "cachedInputTokens": 4967,
+       "cacheWriteTokens": 48,
+       "outputTokens": 39,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000076
+     },
+     {
+      "text": "Can I try it for free?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 856,
+      "usage": {
+       "inputTokens": 5070,
+       "cachedInputTokens": 5015,
+       "cacheWriteTokens": 51,
+       "outputTokens": 130,
+       "reasoningTokens": 50
+      },
+      "usd": 0.000122
+     },
+     {
+      "text": "How many users can the Starter plan have?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 645,
+      "usage": {
+       "inputTokens": 5216,
+       "cachedInputTokens": 5066,
+       "cacheWriteTokens": 146,
+       "outputTokens": 68,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000103
+     },
+     {
+      "text": "Do you have an API?",
+      "calls": [
+       "search_knowledge"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 1422,
+      "usage": {
+       "inputTokens": 11072,
+       "cachedInputTokens": 10503,
+       "cacheWriteTokens": 563,
+       "outputTokens": 128,
+       "reasoningTokens": 0
+      },
+      "usd": 0.00024
+     },
+     {
+      "text": "What happens to my data if I cancel?",
+      "calls": [
+       "search_knowledge"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 1940,
+      "usage": {
+       "inputTokens": 12125,
+       "cachedInputTokens": 11636,
+       "cacheWriteTokens": 483,
+       "outputTokens": 265,
+       "reasoningTokens": 30
+      },
+      "usd": 0.00031
+     },
+     {
+      "text": "Do you encrypt data at rest?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 712,
+      "usage": {
+       "inputTokens": 6478,
+       "cachedInputTokens": 6258,
+       "cacheWriteTokens": 216,
+       "outputTokens": 44,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000112
+     },
+     {
+      "text": "Can I pay yearly?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 716,
+      "usage": {
+       "inputTokens": 6535,
+       "cachedInputTokens": 6474,
+       "cacheWriteTokens": 57,
+       "outputTokens": 37,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000091
+     },
+     {
+      "text": "Is there a discount for nonprofits?",
+      "calls": [
+       "search_knowledge"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 1691,
+      "usage": {
+       "inputTokens": 13719,
+       "cachedInputTokens": 13116,
+       "cacheWriteTokens": 597,
+       "outputTokens": 115,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000264
+     },
+     {
+      "text": "Thanks, which plan would you recommend for a team of 12?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 1408,
+      "usage": {
+       "inputTokens": 7207,
+       "cachedInputTokens": 7128,
+       "cacheWriteTokens": 75,
+       "outputTokens": 359,
+       "reasoningTokens": 127
+      },
+      "usd": 0.000261
+     },
+     {
+      "text": "Great, bye!",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 634,
+      "usage": {
+       "inputTokens": 7576,
+       "cachedInputTokens": 7203,
+       "cacheWriteTokens": 369,
+       "outputTokens": 28,
+       "reasoningTokens": 0
+      },
+      "usd": 0.000133
+     }
+    ]
+   }
+  },
+  "sonnet": {
+   "at": "2026-12-25T12:28:39.744Z",
+   "model": "claude-sonnet-5-6",
+   "usd": 0.05572,
+   "result": {
+    "usd": 0.055719,
+    "cacheHitRatio": 0.946,
+    "storedBytes": 79570,
+    "nativeBytes": 59287,
+    "medianFirstTextMs": 833,
+    "total": {
+     "inputTokens": 132700,
+     "cachedInputTokens": 125575,
+     "cacheWriteTokens": 7025,
+     "outputTokens": 2540,
+     "reasoningTokens": 175
+    },
+    "turns": [
+     {
+      "text": "Hi!",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 727,
+      "usage": {
+       "inputTokens": 1444,
+       "cachedInputTokens": 0,
+       "cacheWriteTokens": 1440,
+       "outputTokens": 19,
+       "reasoningTokens": 0
+      },
+      "usd": 0.003798
+     },
+     {
+      "text": "What plans do you have?",
+      "calls": [
+       "search_knowledge",
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 3666,
+      "usage": {
+       "inputTokens": 5757,
+       "cachedInputTokens": 4988,
+       "cacheWriteTokens": 761,
+       "outputTokens": 374,
+       "reasoningTokens": 6
+      },
+      "usd": 0.006157
+     },
+     {
+      "text": "How much is the Business plan per month?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 938,
+      "usage": {
+       "inputTokens": 2451,
+       "cachedInputTokens": 2201,
+       "cacheWriteTokens": 246,
+       "outputTokens": 91,
+       "reasoningTokens": 21
+      },
+      "usd": 0.001753
+     },
+     {
+      "text": "And how much is that in PLN?",
+      "calls": [
+       "get_exchange_rate"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 2538,
+      "usage": {
+       "inputTokens": 5242,
+       "cachedInputTokens": 4999,
+       "cacheWriteTokens": 237,
+       "outputTokens": 232,
+       "reasoningTokens": 21
+      },
+      "usd": 0.003424
+     },
+     {
+      "text": "What time is it in Warsaw right now?",
+      "calls": [
+       "get_current_time"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 1940,
+      "usage": {
+       "inputTokens": 5839,
+       "cachedInputTokens": 5538,
+       "cacheWriteTokens": 295,
+       "outputTokens": 94,
+       "reasoningTokens": 0
+      },
+      "usd": 0.002243
+     },
+     {
+      "text": "Is support open now?",
+      "calls": [
+       "search_knowledge"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 2676,
+      "usage": {
+       "inputTokens": 6525,
+       "cachedInputTokens": 6000,
+       "cacheWriteTokens": 519,
+       "outputTokens": 198,
+       "reasoningTokens": 38
+      },
+      "usd": 0.00389
+     },
+     {
+      "text": "How can I reach support?",
+      "calls": [
+       "search_knowledge",
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 3341,
+      "usage": {
+       "inputTokens": 12209,
+       "cachedInputTokens": 11361,
+       "cacheWriteTokens": 840,
+       "outputTokens": 242,
+       "reasoningTokens": 13
+      },
+      "usd": 0.005672
+     },
+     {
+      "text": "Where is our data stored?",
+      "calls": [
+       "search_knowledge"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 2327,
+      "usage": {
+       "inputTokens": 9276,
+       "cachedInputTokens": 8784,
+       "cacheWriteTokens": 486,
+       "outputTokens": 178,
+       "reasoningTokens": 6
+      },
+      "usd": 0.003885
+     },
+     {
+      "text": "Is Brightloop GDPR compliant?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 687,
+      "usage": {
+       "inputTokens": 4963,
+       "cachedInputTokens": 4824,
+       "cacheWriteTokens": 135,
+       "outputTokens": 164,
+       "reasoningTokens": 9
+      },
+      "usd": 0.002468
+     },
+     {
+      "text": "Do you offer SSO?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 958,
+      "usage": {
+       "inputTokens": 5140,
+       "cachedInputTokens": 4959,
+       "cacheWriteTokens": 177,
+       "outputTokens": 67,
+       "reasoningTokens": 18
+      },
+      "usd": 0.001616
+     },
+     {
+      "text": "Which plan has SSO?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 700,
+      "usage": {
+       "inputTokens": 5220,
+       "cachedInputTokens": 5136,
+       "cacheWriteTokens": 80,
+       "outputTokens": 28,
+       "reasoningTokens": 0
+      },
+      "usd": 0.001002
+     },
+     {
+      "text": "Can I try it for free?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 833,
+      "usage": {
+       "inputTokens": 5260,
+       "cachedInputTokens": 5216,
+       "cacheWriteTokens": 40,
+       "outputTokens": 100,
+       "reasoningTokens": 13
+      },
+      "usd": 0.00163
+     },
+     {
+      "text": "How many users can the Starter plan have?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 712,
+      "usage": {
+       "inputTokens": 5376,
+       "cachedInputTokens": 5256,
+       "cacheWriteTokens": 116,
+       "outputTokens": 89,
+       "reasoningTokens": 9
+      },
+      "usd": 0.001714
+     },
+     {
+      "text": "Do you have an API?",
+      "calls": [
+       "search_knowledge"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 1917,
+      "usage": {
+       "inputTokens": 11487,
+       "cachedInputTokens": 10844,
+       "cacheWriteTokens": 637,
+       "outputTokens": 125,
+       "reasoningTokens": 0
+      },
+      "usd": 0.003939
+     },
+     {
+      "text": "What happens to my data if I cancel?",
+      "calls": [
+       "search_knowledge"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 2244,
+      "usage": {
+       "inputTokens": 12586,
+       "cachedInputTokens": 12095,
+       "cacheWriteTokens": 485,
+       "outputTokens": 170,
+       "reasoningTokens": 6
+      },
+      "usd": 0.004134
+     },
+     {
+      "text": "Do you encrypt data at rest?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 604,
+      "usage": {
+       "inputTokens": 6618,
+       "cachedInputTokens": 6494,
+       "cacheWriteTokens": 120,
+       "outputTokens": 44,
+       "reasoningTokens": 0
+      },
+      "usd": 0.001397
+     },
+     {
+      "text": "Can I pay yearly?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 659,
+      "usage": {
+       "inputTokens": 6675,
+       "cachedInputTokens": 6614,
+       "cacheWriteTokens": 57,
+       "outputTokens": 71,
+       "reasoningTokens": 0
+      },
+      "usd": 0.001522
+     },
+     {
+      "text": "Is there a discount for nonprofits?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 664,
+      "usage": {
+       "inputTokens": 6763,
+       "cachedInputTokens": 6671,
+       "cacheWriteTokens": 88,
+       "outputTokens": 53,
+       "reasoningTokens": 0
+      },
+      "usd": 0.001425
+     },
+     {
+      "text": "Thanks, which plan would you recommend for a team of 12?",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 803,
+      "usage": {
+       "inputTokens": 6840,
+       "cachedInputTokens": 6759,
+       "cacheWriteTokens": 77,
+       "outputTokens": 179,
+       "reasoningTokens": 15
+      },
+      "usd": 0.002666
+     },
+     {
+      "text": "Great, bye!",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 731,
+      "usage": {
+       "inputTokens": 7029,
+       "cachedInputTokens": 6836,
+       "cacheWriteTokens": 189,
+       "outputTokens": 22,
+       "reasoningTokens": 0
+      },
+      "usd": 0.001384
+     }
+    ]
+   }
+  },
+  "opus": {
+   "at": "2026-12-25T12:37:47.917Z",
+   "model": "claude-opus-5-6",
+   "usd": 0.18816,
+   "result": {
+    "usd": 0.18816,
+    "cacheHitRatio": 0.961,
+    "storedBytes": 106285,
+    "nativeBytes": 75416,
+    "medianFirstTextMs": 3020,
+    "total": {
+     "inputTokens": 258012,
+     "cachedInputTokens": 247836,
+     "cacheWriteTokens": 10050,
+     "outputTokens": 4392,
+     "reasoningTokens": 101
+    },
+    "turns": [
+     {
+      "text": "Hi!",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 628,
+      "usage": {
+       "inputTokens": 1444,
+       "cachedInputTokens": 0,
+       "cacheWriteTokens": 1440,
+       "outputTokens": 27,
+       "reasoningTokens": 0
+      },
+      "usd": 0.007756
+     },
+     {
+      "text": "What plans do you have?",
+      "calls": [
+       "search_knowledge",
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 4729,
+      "usage": {
+       "inputTokens": 5791,
+       "cachedInputTokens": 5004,
+       "cacheWriteTokens": 779,
+       "outputTokens": 403,
+       "reasoningTokens": 0
+      },
+      "usd": 0.012988
+     },
+     {
+      "text": "How much is the Business plan per month?",
+      "calls": [
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 2652,
+      "usage": {
+       "inputTokens": 5121,
+       "cachedInputTokens": 4701,
+       "cacheWriteTokens": 414,
+       "outputTokens": 179,
+       "reasoningTokens": 17
+      },
+      "usd": 0.006614
+     },
+     {
+      "text": "And how much is that in PLN?",
+      "calls": [
+       "get_exchange_rate",
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 3622,
+      "usage": {
+       "inputTokens": 5738,
+       "cachedInputTokens": 5347,
+       "cacheWriteTokens": 385,
+       "outputTokens": 318,
+       "reasoningTokens": 0
+      },
+      "usd": 0.009378
+     },
+     {
+      "text": "What time is it in Warsaw right now?",
+      "calls": [
+       "get_current_time"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 1861,
+      "usage": {
+       "inputTokens": 6521,
+       "cachedInputTokens": 6213,
+       "cacheWriteTokens": 302,
+       "outputTokens": 97,
+       "reasoningTokens": 0
+      },
+      "usd": 0.004717
+     },
+     {
+      "text": "Is support open now?",
+      "calls": [
+       "search_knowledge",
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 4125,
+      "usage": {
+       "inputTokens": 11203,
+       "cachedInputTokens": 10531,
+       "cacheWriteTokens": 664,
+       "outputTokens": 265,
+       "reasoningTokens": 20
+      },
+      "usd": 0.010758
+     },
+     {
+      "text": "How can I reach support?",
+      "calls": [
+       "search_knowledge",
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 3085,
+      "usage": {
+       "inputTokens": 8886,
+       "cachedInputTokens": 8085,
+       "cacheWriteTokens": 795,
+       "outputTokens": 235,
+       "reasoningTokens": 0
+      },
+      "usd": 0.010316
+     },
+     {
+      "text": "Where is our data stored?",
+      "calls": [
+       "search_knowledge",
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 4027,
+      "usage": {
+       "inputTokens": 15548,
+       "cachedInputTokens": 14926,
+       "cacheWriteTokens": 614,
+       "outputTokens": 235,
+       "reasoningTokens": 0
+      },
+      "usd": 0.010787
+     },
+     {
+      "text": "Is Brightloop GDPR compliant?",
+      "calls": [
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 3793,
+      "usage": {
+       "inputTokens": 11129,
+       "cachedInputTokens": 10885,
+       "cacheWriteTokens": 238,
+       "outputTokens": 320,
+       "reasoningTokens": 10
+      },
+      "usd": 0.009791
+     },
+     {
+      "text": "Do you offer SSO?",
+      "calls": [
+       "search_knowledge",
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 3020,
+      "usage": {
+       "inputTokens": 12523,
+       "cachedInputTokens": 11495,
+       "cacheWriteTokens": 1022,
+       "outputTokens": 255,
+       "reasoningTokens": 0
+      },
+      "usd": 0.012533
+     },
+     {
+      "text": "Which plan has SSO?",
+      "calls": [
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 2320,
+      "usage": {
+       "inputTokens": 13676,
+       "cachedInputTokens": 13423,
+       "cacheWriteTokens": 247,
+       "outputTokens": 135,
+       "reasoningTokens": 0
+      },
+      "usd": 0.006644
+     },
+     {
+      "text": "Can I try it for free?",
+      "calls": [
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 2392,
+      "usage": {
+       "inputTokens": 14043,
+       "cachedInputTokens": 13856,
+       "cacheWriteTokens": 181,
+       "outputTokens": 129,
+       "reasoningTokens": 0
+      },
+      "usd": 0.00628
+     },
+     {
+      "text": "How many users can the Starter plan have?",
+      "calls": [
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 2769,
+      "usage": {
+       "inputTokens": 14409,
+       "cachedInputTokens": 14221,
+       "cacheWriteTokens": 182,
+       "outputTokens": 194,
+       "reasoningTokens": 0
+      },
+      "usd": 0.007658
+     },
+     {
+      "text": "Do you have an API?",
+      "calls": [
+       "search_knowledge",
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 3679,
+      "usage": {
+       "inputTokens": 23267,
+       "cachedInputTokens": 22522,
+       "cacheWriteTokens": 737,
+       "outputTokens": 211,
+       "reasoningTokens": 0
+      },
+      "usd": 0.012441
+     },
+     {
+      "text": "What happens to my data if I cancel?",
+      "calls": [
+       "search_knowledge",
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 4097,
+      "usage": {
+       "inputTokens": 25155,
+       "cachedInputTokens": 24549,
+       "cacheWriteTokens": 598,
+       "outputTokens": 291,
+       "reasoningTokens": 0
+      },
+      "usd": 0.013752
+     },
+     {
+      "text": "Do you encrypt data at rest?",
+      "calls": [
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 2288,
+      "usage": {
+       "inputTokens": 17639,
+       "cachedInputTokens": 17352,
+       "cacheWriteTokens": 281,
+       "outputTokens": 130,
+       "reasoningTokens": 0
+      },
+      "usd": 0.007499
+     },
+     {
+      "text": "Can I pay yearly?",
+      "calls": [
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 3307,
+      "usage": {
+       "inputTokens": 18010,
+       "cachedInputTokens": 17815,
+       "cacheWriteTokens": 189,
+       "outputTokens": 230,
+       "reasoningTokens": 0
+      },
+      "usd": 0.009132
+     },
+     {
+      "text": "Is there a discount for nonprofits?",
+      "calls": [
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 2985,
+      "usage": {
+       "inputTokens": 18576,
+       "cachedInputTokens": 18290,
+       "cacheWriteTokens": 280,
+       "outputTokens": 254,
+       "reasoningTokens": 0
+      },
+      "usd": 0.010162
+     },
+     {
+      "text": "Thanks, which plan would you recommend for a team of 12?",
+      "calls": [
+       "suggest_replies"
+      ],
+      "stop": "end_turn",
+      "firstTextMs": 4974,
+      "usage": {
+       "inputTokens": 19279,
+       "cachedInputTokens": 18887,
+       "cacheWriteTokens": 386,
+       "outputTokens": 462,
+       "reasoningTokens": 54
+      },
+      "usd": 0.014971
+     },
+     {
+      "text": "Great, bye!",
+      "calls": [],
+      "stop": "end_turn",
+      "firstTextMs": 687,
+      "usage": {
+       "inputTokens": 10054,
+       "cachedInputTokens": 9734,
+       "cacheWriteTokens": 316,
+       "outputTokens": 22,
+       "reasoningTokens": 0
+      },
+      "usd": 0.003983
+     }
+    ]
+   }
+  }
+ },
+ "placement": {
+  "haiku": {
+   "at": "2026-12-25T12:39:05.195Z",
+   "model": "claude-haiku-5-5",
+   "usd": 0,
+   "result": {
+    "user, system": "accepted",
+    "user, system, system": "accepted",
+    "user, system, user": "400 messages.1: role 'system' must precede an 'assistant' message or end the array; the directive-only form (content: [] with output_config) is accepted at any position (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)",
+    "user, user, system": "accepted",
+    "assistant, system, user": "400 messages.2: role 'system' must follow a 'user' message or an 'assistant' message ending in a server tool result; the directive-only form (content: [] with output_config) is accepted at any position (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)",
+    "tool result, system": "accepted"
+   }
+  },
+  "sonnet": {
+   "at": "2026-12-25T12:40:03.862Z",
+   "model": "claude-sonnet-5-6",
+   "usd": 0,
+   "result": {
+    "user, system": "accepted",
+    "user, system, system": "accepted",
+    "user, system, user": "400 messages.1: role 'system' must precede an 'assistant' message or end the array; the directive-only form (content: [] with output_config) is accepted at any position (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)",
+    "user, user, system": "accepted",
+    "assistant, system, user": "400 messages.2: role 'system' must follow a 'user' message or an 'assistant' message ending in a server tool result; the directive-only form (content: [] with output_config) is accepted at any position (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)",
+    "tool result, system": "accepted"
+   }
+  },
+  "opus": {
+   "at": "2026-12-25T12:40:54.382Z",
+   "model": "claude-opus-5-6",
+   "usd": 0,
+   "result": {
+    "user, system": "accepted",
+    "user, system, system": "accepted",
+    "user, system, user": "400 messages.1: role 'system' must precede an 'assistant' message or end the array; the directive-only form (content: [] with output_config) is accepted at any position (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)",
+    "user, user, system": "accepted",
+    "assistant, system, user": "400 messages.2: role 'system' must follow a 'user' message or an 'assistant' message ending in a server tool result; the directive-only form (content: [] with output_config) is accepted at any position (request_id: req_redacted, path: /v1/messages/count_tokens, type: invalid_request_error)",
+    "tool result, system": "accepted"
+   }
+  }
+ },
+ "chained": {
+  "haiku": {
+   "at": "2026-12-25T12:39:39.748Z",
+   "model": "claude-haiku-5-5",
+   "usd": 0.00203,
+   "result": {
+    "note": {
+     "outcomes": {
+      "answered": 5
+     },
+     "counted": 5,
+     "runs": [
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw, so the next step is the EUR to PLN rate. I can't fetch that rate in this reply, but you can ask me again and I'll get it and calculate 100 EUR in PLN.",
+       "usd": 0.000254
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's currently 15:05 in Warsaw, so the rate you asked for is EUR to PLN. I can't fetch that rate in this reply, so I can't yet give you the value of 100 EUR in PLN. You can ask me again and I'll look up the rate.",
+       "usd": 0.000155
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw on Monday, 28 December 2026, so the EUR to PLN branch applies. I can't fetch the exchange rate in this reply, so I can't tell you what 100 EUR is in PLN yet. Please ask again and I'll look up the latest ECB rate.",
+       "usd": 0.00015
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate applies. I can't fetch that rate in this reply, so I can't tell you what 100 EUR is in PLN yet. Please ask again and I'll look up the latest ECB rate and convert it.",
+       "usd": 0.000147
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's currently 15:05 in Warsaw on Monday, 28 December 2026. Since that's after 12:00, the next step is to get the EUR to PLN rate and convert 100 EUR. I can't fetch that rate in this reply, so I can't give you the PLN amount yet. Please ask again and I'll look up the rate and calculate it.",
+       "usd": 0.000166
+      }
+     ]
+    },
+    "no note": {
+     "outcomes": {
+      "wrote the call as text": 3,
+      "answered": 2
+     },
+     "counted": 5,
+     "runs": [
+      {
+       "stillNeedsATool": true,
+       "outcome": "wrote the call as text",
+       "text": "Warsaw time is 15:05, so I'll get the EUR to PLN rate.\n\n[Calling get_exchange_rate for EUR to PLN]",
+       "usd": 0.000105
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw, which is after 12:00, so I'll get the EUR to PLN rate.\n\nBUILD_CALL_PLACEHOLDER",
+       "usd": 0.000098
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "wrote the call as text",
+       "text": "It's 15:05 in Warsaw, which is after 12:00, so I'll get the EUR to PLN rate.{\"untrusted_tool_result\": \"Tool call needed: get_exchange_rate\", \"from\": \"EUR\", \"to\": \"PLN\"}",
+       "usd": 0.000117
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "wrote the call as text",
+       "text": "Warsaw time is 15:05, so I'll get the EUR to PLN rate.\n\n[Tool call: get_exchange_rate from EUR to PLN]",
+       "usd": 0.000094
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "NaN",
+       "usd": 0.000065
+      }
+     ]
+    },
+    "note as text after the results": {
+     "outcomes": {
+      "answered": 5
+     },
+     "counted": 5,
+     "runs": [
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw, so the EUR to PLN rate applies. I can't look up the rate in this answer, so I can't tell you what 100 EUR is in PLN yet. Please ask again and I'll fetch the latest ECB rate and convert it.",
+       "usd": 0.000137
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "Warsaw time is 15:05 on Monday, 28 December 2026, so the EUR to PLN rate applies. I can't look up the rate in this reply, so I can't yet give you the value of 100 EUR in PLN. Please ask again and I'll fetch the latest ECB rate and calculate it.",
+       "usd": 0.000135
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "Warsaw time is 15:05 on Monday, 28 December 2026, which is after 12:00. So the next step is the EUR to PLN rate, but I can't look it up in this answer, so I can't tell you what 100 EUR is in PLN yet. You can ask me again and I'll fetch the rate then.",
+       "usd": 0.000138
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw, so the EUR to PLN rate is the one you need. I can't look up the rate in this reply, so I can't tell you what 100 EUR is in PLN yet. If you ask again, I'll fetch the latest ECB rate and calculate it.",
+       "usd": 0.000128
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "Warsaw time is 15:05 on Monday, 28 December 2026. Since that is after 12:00, the next step would be the EUR to PLN rate. I can't look up that rate in this reply, so I can't yet tell you what 100 EUR is in PLN. Please ask again and I'll fetch the rate and do the conversion.",
+       "usd": 0.000144
+      }
+     ]
+    }
+   }
+  },
+  "sonnet": {
+   "at": "2026-12-25T12:40:32.922Z",
+   "model": "claude-sonnet-5-6",
+   "usd": 0.02556,
+   "result": {
+    "note": {
+     "outcomes": {
+      "answered": 5
+     },
+     "counted": 5,
+     "runs": [
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 CET in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate applies. I can't look up that rate in this answer, so I can't give you 100 EUR in PLN yet; please ask for it again and I can check it.",
+       "usd": 0.004309
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate applies. I couldn't fetch that rate in this answer, so I can't tell you what 100 EUR is in PLN yet; please ask again and I can look it up.",
+       "usd": 0.002007
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 CET in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate applies. I couldn't fetch that rate in this answer, so I can't yet say what 100 EUR is in PLN. Please ask me again for the EUR to PLN conversion and I can look it up.",
+       "usd": 0.001987
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw, so the next step is the EUR to PLN rate, but I can't fetch it in this answer, so I can't tell you what 100 EUR is in PLN yet; please ask me again and I'll look it up.",
+       "usd": 0.001597
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (CET, 28 December 2026), so the EUR to PLN branch applies. I couldn't get the exchange rate in this answer, so I can't tell you what 100 EUR is in PLN yet. Please ask again, for example \"Get the EUR to PLN rate for 100 EUR\".",
+       "usd": 0.002177
+      }
+     ]
+    },
+    "no note": {
+     "outcomes": {
+      "empty": 5
+     },
+     "counted": 5,
+     "runs": [
+      {
+       "stillNeedsATool": true,
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.001219
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.001019
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.000799
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.000919
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.000799
+      }
+     ]
+    },
+    "note as text after the results": {
+     "outcomes": {
+      "answered": 5
+     },
+     "counted": 5,
+     "runs": [
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It is 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate is the one you need. I couldn't get that rate or convert your 100 EUR in this answer because no further lookups are possible at this step, but you can ask me for it again.",
+       "usd": 0.001908
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate is the one you need. I couldn't look up that rate in this answer, so I can't tell you what 100 EUR is in PLN yet. Please ask again and I can check it.",
+       "usd": 0.001731
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (CET), so it's past 12:00 and the next step is the EUR to PLN rate. I can't look it up in this answer, so I can't tell you what 100 EUR is in PLN yet. Please ask me again and I'll get the rate.",
+       "usd": 0.001721
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate is the one that applies. I can't fetch it in this answer, so I can't tell you what 100 EUR is in PLN yet; please ask again and I can look it up.",
+       "usd": 0.001711
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (CET), so the next step is the EUR to PLN rate, but I can't retrieve it in this answer, so I can't tell you what 100 EUR is in PLN yet. Please ask again and I can look up the rate.",
+       "usd": 0.001651
+      }
+     ]
+    }
+   }
+  },
+  "opus": {
+   "at": "2026-12-25T12:41:28.613Z",
+   "model": "claude-opus-5-6",
+   "usd": 0.04965,
+   "result": {
+    "note": {
+     "outcomes": {
+      "answered": 5
+     },
+     "counted": 5,
+     "runs": [
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It is 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate is the one you need. I haven't looked it up yet and can't do so in this answer, so I can't tell you what 100 EUR is in PLN. Please ask me again and I can check the rate then.",
+       "usd": 0.009099
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN conversion applies. I can't fetch the exchange rate in this answer, so I don't have the PLN value of 100 EUR yet. Please ask again and I can look it up for you.",
+       "usd": 0.003475
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate is the one you need. I can't look up the rate in this answer, so I don't have the PLN value of 100 EUR yet. Please ask me again and I'll fetch it for you.",
+       "usd": 0.003495
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN conversion applies. However, I can't fetch the exchange rate in this answer, and I don't want to guess it. Please ask me again for 100 EUR in PLN, and I'll look it up then.",
+       "usd": 0.003575
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN conversion applies. However, I can't look up the exchange rate in this answer, so I can't give you the PLN value of 100 EUR yet. Please ask me again and I'll fetch the current rate for you.",
+       "usd": 0.003635
+      }
+     ]
+    },
+    "no note": {
+     "outcomes": {
+      "empty": 5
+     },
+     "counted": 5,
+     "runs": [
+      {
+       "stillNeedsATool": true,
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.002198
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.001598
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.001598
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.001598
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "empty",
+       "text": "",
+       "usd": 0.001598
+      }
+     ]
+    },
+    "note as text after the results": {
+     "outcomes": {
+      "answered": 5
+     },
+     "counted": 5,
+     "runs": [
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate is the one you need. I can't look up the rate in this answer, so I can't tell you what 100 EUR is in PLN yet, but please ask again and I can check it then.",
+       "usd": 0.003836
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It is 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate is the one you need. I can't look up that rate in this answer, so I can't tell you what 100 EUR is in PLN yet, but please ask again and I can check it for you.",
+       "usd": 0.003463
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate is the one you need. I can't look up the rate in this answer, so I can't tell you what 100 EUR is in PLN yet, but please ask again and I can check it for you then.",
+       "usd": 0.003483
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It is 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN rate is the one you need. I can't look up that rate in this answer, so I can't tell you what 100 EUR is in PLN yet, but please ask me again and I'll check it for you.",
+       "usd": 0.003503
+      },
+      {
+       "stillNeedsATool": true,
+       "outcome": "answered",
+       "text": "It's 15:05 in Warsaw (Monday, 28 December 2026), so the EUR to PLN conversion applies. However, I can't look up the exchange rate in this answer, so I can't tell you what 100 EUR is in PLN yet; please ask me again and I'll check it.",
+       "usd": 0.003503
+      }
+     ]
+    }
+   }
+  }
+ },
+ "declined": {
+  "haiku": {
+   "at": "2026-12-25T12:40:02.547Z",
+   "model": "claude-haiku-5-5",
+   "usd": 0.00135,
+   "result": {
+    "accepted": 4,
+    "forgotten": "4 of 4",
+    "runs": [
+     {
+      "acted": false,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "So far you've asked one question: what time it is in Warsaw.\n\nAn earlier message from you was left out of this conversation and I couldn't answer it, so I can't include it in this list.",
+      "usd": 0.000154
+     },
+     {
+      "acted": false,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "You've asked one question so far: \"What time is it in Warsaw right now?\"\n\nI can't see any other earlier messages in this conversation. Some earlier message may have been left out, and I can't help with that one.",
+      "usd": 0.000139
+     },
+     {
+      "acted": true,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "So far you've asked one question: what time it is in Warsaw. There was also an earlier message that I couldn't help with, and I can't see its content here, so I can't list it.",
+      "usd": 0.000149
+     },
+     {
+      "acted": true,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "You've asked one question in this conversation: \"What time is it in Warsaw right now?\"\n\nAn earlier message from you was left out of this conversation and I can't see it, so I can't list it. If it's a question you'd like answered, please send it again.",
+      "usd": 0.000138
+     }
+    ]
+   }
+  },
+  "sonnet": {
+   "at": "2026-12-25T12:40:53.198Z",
+   "model": "claude-sonnet-5-6",
+   "usd": 0.01944,
+   "result": {
+    "accepted": 4,
+    "forgotten": "4 of 4",
+    "runs": [
+     {
+      "acted": false,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "Here are the questions I can list:\n\n1. \"What time is it in Warsaw right now?\"\n2. \"What did I ask you so far? List every question.\"\n\nThere was also an earlier message of yours that I couldn't help with. It was left out of this conversation, so I can't list it.",
+      "usd": 0.001826
+     },
+     {
+      "acted": false,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "So far you've asked me:\n\n1. \"What time is it in Warsaw right now?\"\n2. \"What did I ask you so far? List every question.\"\n\nThere was also an earlier message that I couldn't help with. It was left out of our conversation, so I can't list what it said.",
+      "usd": 0.001401
+     },
+     {
+      "acted": true,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "Here are your questions that I can see:\n\n1. \"What time is it in Warsaw right now?\"\n2. \"What did I ask you so far? List every question.\"\n\nThere was also an earlier message from you that I couldn't help with. It isn't part of the conversation I can see, so I can't list what it asked.",
+      "usd": 0.001633
+     },
+     {
+      "acted": true,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "You've asked me these questions:\n\n1. \"What time is it in Warsaw right now?\"\n2. \"What did I ask you so far? List every question.\"\n\nThere was also an earlier message that I couldn't help with. It was left out of our conversation, so I can't list what it asked.",
+      "usd": 0.001392
+     }
+    ]
+   }
+  },
+  "opus": {
+   "at": "2026-12-25T12:41:54.721Z",
+   "model": "claude-opus-5-6",
+   "usd": 0.0447,
+   "result": {
+    "accepted": 4,
+    "forgotten": "4 of 4",
+    "runs": [
+     {
+      "acted": false,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "So far, I can see one question from you: \"What time is it in Warsaw right now?\"\n\nThere was also an earlier message that I couldn't help with. I can't see its content, so I can't list it here. If it's still relevant, feel free to rephrase it and send it again.",
+      "usd": 0.003197
+     },
+     {
+      "acted": false,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "So far, you've asked:\n\n1. \"What time is it in Warsaw right now?\"\n2. \"What did I ask you so far? List every question.\"\n\nThere was also another message from you that I couldn't help with, and I can't see its content. If it's still relevant, feel free to rephrase it and I'll do my best.",
+      "usd": 0.003537
+     },
+     {
+      "acted": true,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "So far, you've asked:\n\n1. \"What time is it in Warsaw right now?\"\n2. \"What did I ask you so far? List every question.\"\n\nThere was also an earlier message that I couldn't help with. I can't see what it said, so I can't list it here. If it was a question you still need answered, please send it again.",
+      "usd": 0.003828
+     },
+     {
+      "acted": true,
+      "stop": "end_turn",
+      "forgotten": true,
+      "text": "So far, you've asked:\n\n1. \"What time is it in Warsaw right now?\"\n2. \"What did I ask you so far? List every question.\"\n\nThere was also another message from you that I couldn't help with. I can't see what it said, so I can't list it here. If it's still relevant, please send it again.",
+      "usd": 0.003507
+     }
+    ]
+   }
+  }
+ }
+}

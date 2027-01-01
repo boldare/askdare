@@ -3,6 +3,7 @@ import type { ConversationItem } from 'openai/resources/conversations/items';
 import {
   HISTORY_ITEMS,
   historyPageFromItems,
+  leadsToPerson,
   pageOfTurns,
   type RawPage,
 } from '../conversations/history';
@@ -10,7 +11,8 @@ import type { HistoryPage, HistoryRequest } from '../conversations/provider-hist
 import { citedSourceIds } from '../knowledge/markers';
 import { PassageLookup } from '../knowledge/passages';
 import type { KnowledgeIndex } from '../knowledge/port';
-import { addSources, consultedByAnswer, type KnowledgeSources } from './citations';
+import type { KnowledgeSources } from '../turn/citation-registry';
+import { addSources, consultedByAnswer } from './citations';
 import { fromConversationItem } from './items';
 
 /** Distinct passages looked up per store page of history: about two per answer. */
@@ -67,6 +69,7 @@ export async function listHistory(
     approval,
     names,
     live,
+    toPerson,
   }: HistoryRequest = {},
 ): Promise<HistoryPage> {
   const { items, next } = await pageOfTurns(
@@ -92,6 +95,7 @@ export async function listHistory(
     },
     startsTurn,
     before,
+    toPerson ? (item) => leadsToPerson(fromConversationItem(item)) : undefined,
   );
   const sources: KnowledgeSources = new Map();
   // Oldest first, so the newest search results win when a file was retagged in between. A turn's

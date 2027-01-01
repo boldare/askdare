@@ -1,6 +1,8 @@
 import { AskdareError } from '../errors';
 import type { ChatTokenUsage } from '../server/usage-report';
 import { checkLimit, checkRange, dayOf, parseDay, versionOf } from './bounds';
+import { memoryLiveChats } from './memory-live-chats';
+import { memoryLiveSettings } from './memory-live-settings';
 import type {
   AdminBotDayRow,
   AdminConversationSummary,
@@ -21,6 +23,7 @@ interface TurnRow extends Mutable<AdminDayRow> {
   readonly version: string;
   readonly source: AdminSource;
   webSearchCalls: number;
+  fallbackTurns: number;
   /** Turns whose whole cost is in `costUsd`: it was reported in full, or there was none. */
   covered: number;
   /** Turns with `costPartial`, which count as uncovered in a row without a cost too. */
@@ -51,6 +54,55 @@ const MAX_COST = 1_000_000;
 const costOf = ({ costUsd }: AdminTurnRecord): number | undefined =>
   typeof costUsd === 'number' && costUsd >= 0 && costUsd <= MAX_COST ? costUsd : undefined;
 const tokens = (usage: ChatTokenUsage): number => usage.inputTokens + usage.outputTokens;
+
+const USAGE_FIELDS = [
+  'inputTokens',
+  'cachedInputTokens',
+  'cacheWriteTokens',
+  'outputTokens',
+  'reasoningTokens',
+] as const;
+type UsageSplit = NonNullable<AdminTurnRecord['usageByModel']>;
+
+/**
+ * The turn's usage per model, when it is a split a store may use: 2 to 8 parts, each with a model
+ * name of 1 to 200 characters and whole counts, that sum to `usage` field by field. Otherwise
+ * undefined, and all of `usage` counts under `model`.
+ */
+function splitOf({ usage, usageByModel }: AdminTurnRecord): UsageSplit | undefined {
+  if (!Array.isArray(usageByModel) || usageByModel.length < 2 || usageByModel.length > 8) {
+    return undefined;
+  }
+  const parts: UsageSplit = usageByModel;
+  const named = parts.every(
+    (part) =>
+      typeof part?.model === 'string' &&
+      part.model.length >= 1 &&
+      part.model.length <= 200 &&
+      USAGE_FIELDS.every((field) => {
+        const value: unknown = part.usage?.[field];
+        return Number.isSafeInteger(value) && Number(value) >= 0;
+      }),
+  );
+  // Before the sums: a part that isn't one has no counts to read.
+  if (!named) return undefined;
+  const sums = USAGE_FIELDS.every(
+    (field) => parts.reduce((sum, part) => sum + part.usage[field], 0) === usage[field],
+  );
+  return sums ? parts : undefined;
+}
+
+/** Whether a part has anything to add: one without tokens gets no row. */
+const hasTokens = (usage: ChatTokenUsage): boolean =>
+  USAGE_FIELDS.some((field) => usage[field] > 0);
+
+/** `model`'s part of a split: zeros when no part names it. */
+const partOf = (split: UsageSplit, model: string): ChatTokenUsage => {
+  const total = zeroUsage();
+  for (const part of split) if (part.model === model) addUsage(total, part.usage);
+  return total;
+};
+
 const key = (...parts: readonly (string | number)[]): string => parts.join('\u0000');
 // Copies in and out, so nobody changes a stored record behind the store's back.
 const copy = <T>(value: T): T => structuredClone(value);
@@ -85,24 +137,26 @@ export function memoryAdminStore(): AdminStore {
   const transcripts = new Map<string, AdminTranscriptRecord>();
   const turnRows = new Map<string, TurnRow>();
   const botRows = new Map<string, BotRow>();
+  const live = memoryLiveChats();
 
-  const turnRow = (record: AdminTurnRecord): TurnRow => {
+  const turnRow = (record: AdminTurnRecord, model: string = record.model): TurnRow => {
     const day = dayOf(record.at);
     const version = versionOf(record);
-    const id = key(day, record.bot, version, record.model, record.source);
+    const id = key(day, record.bot, version, model, record.source);
     let row = turnRows.get(id);
     if (!row) {
       row = {
         day,
         bot: record.bot,
         version,
-        model: record.model,
+        model,
         source: record.source,
         turns: 0,
         failed: 0,
         unanswered: 0,
         usage: zeroUsage(),
         webSearchCalls: 0,
+        fallbackTurns: 0,
         covered: 0,
         partial: 0,
       };
@@ -142,6 +196,8 @@ export function memoryAdminStore(): AdminStore {
 
   const store: AdminStore = {
     name: 'memory',
+    liveChats: live.liveChats,
+    liveSettings: memoryLiveSettings(),
 
     async diagnose() {
       return process.env['NODE_ENV'] === 'development'
@@ -164,8 +220,14 @@ export function memoryAdminStore(): AdminStore {
       row.turns += 1;
       if (record.outcome === 'failed') row.failed += 1;
       if (record.unanswered) row.unanswered += 1;
-      addUsage(row.usage, record.usage);
+      const split = splitOf(record);
+      addUsage(row.usage, split ? partOf(split, record.model) : record.usage);
+      for (const part of split ?? []) {
+        if (part.model === record.model || !hasTokens(part.usage)) continue;
+        addUsage(turnRow(record, part.model).usage, part.usage);
+      }
       row.webSearchCalls += record.webSearchCalls ?? 0;
+      if (record.fallback === true) row.fallbackTurns += 1;
       const costUsd = costOf(record);
       if (costUsd !== undefined) row.costUsd = (row.costUsd ?? 0) + costUsd;
       if (record.costPartial) row.partial += 1;
@@ -227,6 +289,7 @@ export function memoryAdminStore(): AdminStore {
             unanswered: 0,
             usage: zeroUsage(),
             webSearchCalls: 0,
+            fallbackTurns: 0,
             covered: 0,
             partial: 0,
           };
@@ -237,6 +300,7 @@ export function memoryAdminStore(): AdminStore {
         total.unanswered += row.unanswered;
         addUsage(total.usage, row.usage);
         total.webSearchCalls += row.webSearchCalls;
+        total.fallbackTurns += row.fallbackTurns;
         if (row.costUsd !== undefined) total.costUsd = (total.costUsd ?? 0) + row.costUsd;
         total.covered += row.covered;
         total.partial += row.partial;
@@ -385,6 +449,7 @@ export function memoryAdminStore(): AdminStore {
 
     async deleteConversation(conversationId, signal) {
       signal?.throwIfAborted();
+      await live.forget(conversationId, signal);
       const maps = [turns, ratings, transcripts] as Map<string, AdminRecordKey>[];
       for (const map of maps) {
         for (const [id, record] of map) {
@@ -399,7 +464,7 @@ export function memoryAdminStore(): AdminStore {
       if (!Number.isInteger(limit) || limit < 1) {
         throw new AskdareError('invalid_input', { message: 'A limit must be a positive integer.' });
       }
-      let deleted = 0;
+      let deleted = live.sweep(recordsBefore, limit, signal);
       const maps = [turns, ratings, transcripts] as Map<string, { readonly at: number }>[];
       for (const map of maps) {
         for (const [id, record] of map) {

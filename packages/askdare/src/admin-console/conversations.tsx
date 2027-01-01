@@ -5,10 +5,11 @@
  * deletes by reference from it (ADR-0034, decision 2).
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ResolvedTimes } from '../times/options';
 import { call } from './api';
 import type { DraftSource } from './draft-dialog';
 import { type Message, Thread } from './thread';
-import type { Citation, Markers } from './types';
+import type { Citation, LiveEntry, Markers } from './types';
 import {
   describeError,
   Empty,
@@ -23,6 +24,8 @@ import {
 
 /** The draft of a test case, from a chunk of its own: loaded when a reviewer first opens one. */
 const draftDialog = lazyView(() => import('./draft-dialog').then((module) => module.DraftDialog));
+/** Join chat's field, from the Live view's chunk, which a user who may answer already loaded. */
+const liveJoin = lazyView(() => import('./live').then((module) => module.LiveJoin));
 
 interface Summary {
   readonly reference: string;
@@ -49,8 +52,11 @@ interface TranscriptTurn extends Markers {
   readonly reason?: string | undefined;
   readonly rated?: 'down' | undefined;
   readonly comment?: string | undefined;
-  /** What people from the team wrote after this answer, in a live chat (ADR-0044). */
-  readonly people?: readonly { readonly text: string; readonly name?: string | undefined }[];
+  /** A live chat's messages after this answer: the team's, and the visitor's to them (ADR-0044). */
+  readonly live?: readonly ((
+    | { readonly author: 'person'; readonly text: string; readonly name?: string | undefined }
+    | { readonly author: 'visitor'; readonly text: string }
+  ) & { readonly at?: number | undefined })[];
 }
 interface Review {
   /** `console` for the playground's conversations, whose handoffs were never delivered. */
@@ -60,6 +66,7 @@ interface Review {
   readonly messages?: readonly (Markers & {
     readonly role: 'user' | 'assistant';
     readonly text: string;
+    readonly at?: number | undefined;
     readonly attachments?: number;
     readonly citations?: readonly Citation[];
     readonly rated?: 'down' | undefined;
@@ -67,6 +74,8 @@ interface Review {
   })[];
   /** The visitor was signed in; said only for a conversation with a 👎 answer. */
   readonly signedIn?: boolean | undefined;
+  /** A colleague may join the conversation though nobody asked (ADR-0055, decision 8). */
+  readonly join?: true | undefined;
 }
 interface Filters {
   /** `''` for every bot, where the scope allows it. */
@@ -94,6 +103,8 @@ function threadOf(review: Review): Message[] {
       {
         role: 'assistant',
         text: turn.answer ?? '',
+        // A record has one time for its turn.
+        at: turn.at,
         // Redacted answers too (ADR-0045); a withheld one has no text.
         ai: Boolean(turn.answer),
         model: turn.model,
@@ -107,13 +118,17 @@ function threadOf(review: Review): Message[] {
           (turn.reason && NOTE[turn.reason]) ??
           (turn.answer === undefined ? 'No answer was stored.' : undefined),
       },
-      ...(turn.people ?? []).map(
-        (person): Message => ({
-          role: 'assistant',
-          text: person.text,
-          author: 'person',
-          name: person.name,
-        }),
+      ...(turn.live ?? []).map(
+        (message): Message =>
+          message.author === 'visitor'
+            ? { role: 'user', text: message.text, author: 'visitor', at: message.at }
+            : {
+                role: 'assistant',
+                text: message.text,
+                author: 'person',
+                name: message.name,
+                at: message.at,
+              },
       ),
     ]);
   }
@@ -201,12 +216,16 @@ function ReviewPane(props: {
   readonly onDeleted?: (() => void) | undefined;
   /** Each bot's language, for drafts: a `reviewer` and up may draft a test case from a 👎. */
   readonly languages?: Readonly<Record<string, string>> | undefined;
+  readonly times?: ResolvedTimes | undefined;
+  /** Shows the Live view, with the chat a review joined. Set for a user who may answer. */
+  readonly onLive?: ((chat?: LiveEntry) => void) | undefined;
 }) {
   const [review, setReview] = useState<Review>();
   /** The 👎 answer a draft is open for, by its place in the thread. */
   const [drafting, setDrafting] = useState<number>();
   const [error, setError] = useState<string>();
   const [confirming, setConfirming] = useState(false);
+  const [joining, setJoining] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -215,6 +234,7 @@ function ReviewPane(props: {
     setError(undefined);
     setConfirming(false);
     setDrafting(undefined);
+    setJoining(false);
     heading.current?.focus();
     call<Review>('conversation', { conversation: props.reference }).then(
       (data) => live && setReview(data),
@@ -236,9 +256,10 @@ function ReviewPane(props: {
       bot,
       language: known ? language : 'en',
       guessedLanguage: !known,
+      // What the visitor wrote to a person never reached the bot.
       turns: messages
         .slice(0, index)
-        .filter((message) => message.role === 'user')
+        .filter((message) => message.role === 'user' && message.author !== 'visitor')
         .map((message) => ({ text: message.text, attachments: message.attachments })),
       answer: answer.text,
       comment: answer.comment,
@@ -260,6 +281,12 @@ function ReviewPane(props: {
           <Icon name="back" />
           All conversations
         </button>
+        {review?.join && props.onLive && !joining && (
+          <button type="button" class="ac-btn ac-ghost ac-small" onClick={() => setJoining(true)}>
+            <Icon name="person" />
+            Join chat
+          </button>
+        )}
         {props.onDeleted && (
           <button
             ref={deleteButton}
@@ -293,6 +320,7 @@ function ReviewPane(props: {
             messages={messages}
             fromConsole={review.source === 'console'}
             onDraft={languages && bot ? setDrafting : undefined}
+            times={props.times}
           />
         ) : (
           <Empty title="Nothing is stored for this conversation" icon="inbox">
@@ -302,6 +330,9 @@ function ReviewPane(props: {
             </p>
           </Empty>
         ))}
+      {joining && props.onLive && (
+        <Lazy view={liveJoin} props={{ reference: props.reference, onLive: props.onLive }} />
+      )}
       {draft && (
         <Lazy view={draftDialog} props={{ source: draft, onClose: () => setDrafting(undefined) }} />
       )}
@@ -332,6 +363,10 @@ export function Conversations(props: {
   readonly canDelete?: boolean | undefined;
   /** Each bot's language: with it, a 👎 answer offers a draft test case (ADR-0035, decision 2). */
   readonly languages?: Readonly<Record<string, string>> | undefined;
+  /** Where and how a review shows message times (`admin.console.times`). */
+  readonly times?: ResolvedTimes | undefined;
+  /** Shows the Live view, with the chat a review joined (ADR-0055, decision 8). */
+  readonly onLive?: ((chat?: LiveEntry) => void) | undefined;
 }) {
   const [filters, setFilters] = useState<Filters>({
     bot: props.scoped ? (props.bots[0] ?? '') : '',
@@ -542,6 +577,8 @@ export function Conversations(props: {
           summary={items?.find((item) => item.reference === open)}
           onClose={() => review(undefined)}
           languages={props.languages}
+          times={props.times}
+          onLive={props.onLive}
           onDeleted={
             props.canDelete
               ? () => {

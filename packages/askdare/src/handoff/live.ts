@@ -52,10 +52,37 @@ export type LiveEvent =
       readonly target: string;
     };
 
+/** One earlier message of the conversation, as `POST /history` shows it after the output checks. */
+export interface LiveEarlierMessage {
+  readonly role: 'user' | 'assistant';
+  /** `person` on a message from an earlier live chat: the team's, not the bot's. */
+  readonly author?: 'person' | undefined;
+  readonly text: string;
+}
+
+/** What `earlier()` posts: the conversation before the request, for a bot with `wholeConversation`. */
+export interface LiveEarlierConversation {
+  /**
+   * The same report `open()` got. `messages` ends with its transcript, so the channel can tell
+   * which messages its request showed.
+   */
+  readonly report: ChatHandoffReport;
+  /** Oldest first, ending with the newest message of the report's transcript, within the bot's limits. */
+  readonly messages: readonly LiveEarlierMessage[];
+  /** Older visible messages the limits left out. `exact` is false when the reading stopped early. */
+  readonly omitted: { readonly messages: number; readonly exact: boolean };
+  /**
+   * Ask before each post. False once the chat is over or the conversation is gone. Throws when the
+   * store can't be read.
+   */
+  active(): Promise<boolean>;
+}
+
 /**
  * Where live chats happen (ADR-0044, decision 5), passed as `createChatHandler({ liveChannel })`.
  * One per handler; the adapter routes bots to its own places, such as a Slack channel per bot.
- * Every method may be given at most 10 seconds through its `signal`.
+ * `open`, `send`, `close` and `post` may be given at most 10 seconds through their `signal`, and
+ * `earlier` 150 seconds.
  */
 export interface LiveChannel {
   /** The route segment: `POST <basePath>/handoff/<name>`. `[a-z0-9-]{1,32}`. */
@@ -95,6 +122,35 @@ export interface LiveChannel {
   ): Promise<void>;
   /** Tells the person the live chat ended, and why. */
   close(target: string, reason: LiveEndReason, signal: AbortSignal): Promise<void>;
+  /**
+   * Posts the conversation before the request to the target, for a bot with
+   * `handoff.live.wholeConversation`, which needs this method. askdare calls it once, in the
+   * background, after the chat opened. The rules:
+   * - Post only the messages your request didn't show.
+   * - Escape and mark every text as `send` requires, and never start a post with text the visitor
+   *   could have typed.
+   * - Call `conversation.active()` before each post, and stop quietly when it is false.
+   * - When a post fails, `active()` throws or `signal` aborts, say once in the thread that earlier
+   *   messages are missing if the vendor still takes a post, then throw.
+   * - `signal` aborts after 150 seconds.
+   */
+  earlier?(
+    target: string,
+    conversation: LiveEarlierConversation,
+    signal: AbortSignal,
+  ): Promise<void>;
+  /**
+   * Posts a reply written in the admin console (ADR-0055) to the target, so the thread shows it.
+   * askdare calls it after the reply is stored, within 10 seconds. `name` is the colleague's, only
+   * for a bot with `handoff.live.names`. Escape `text` and `name` as `send` requires, and never
+   * present the post as the visitor's. A throw reaches `onError` by its class name, and the reply
+   * stays stored. Without it, the thread doesn't show the console's replies.
+   */
+  post?(
+    target: string,
+    message: { readonly text: string; readonly name?: string | undefined; readonly at: number },
+    signal: AbortSignal,
+  ): Promise<void>;
   /**
    * Verifies an inbound request (the vendor's signature and timestamp) and parses it. Throws when
    * the request isn't the vendor's: the route then answers `401` and applies nothing.
@@ -138,18 +194,29 @@ export function personName(value: unknown): string | undefined {
 }
 
 /**
- * A person's message text as it is stored: no NUL or other control characters but newlines and
- * tabs, line endings made `\n`, trimmed and cut at 4,000 UTF-16 code units (JavaScript's
- * `length`, as the protocol's schemas count), never inside a surrogate pair. The chat renders it
- * through the answers' Markdown sanitizer (ADR-0044, decision 7). Undefined when nothing is left.
+ * A person's text with no NUL or other control characters but newlines and tabs, line endings made
+ * `\n`, and trimmed. Never cut: `liveText` cuts it, and a reply from the admin console that is too
+ * long is refused instead.
+ */
+export function cleanLiveText(value: string): string {
+  return (
+    value
+      .replace(/\r\n?/g, '\n')
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it drops
+      .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
+      .trim()
+  );
+}
+
+/**
+ * A person's message text as it is stored: cleaned as `cleanLiveText` does, and cut at 4,000 UTF-16
+ * code units (JavaScript's `length`, as the protocol's schemas count), never inside a surrogate
+ * pair. The chat renders it through the answers' Markdown sanitizer (ADR-0044, decision 7).
+ * Undefined when nothing is left.
  */
 export function liveText(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const cleaned = value
-    .replace(/\r\n?/g, '\n')
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it drops
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
-    .trim();
+  const cleaned = cleanLiveText(value);
   let end = Math.min(cleaned.length, MAX_LIVE_TEXT);
   // A high surrogate at the cut would leave half a character.
   const last = cleaned.charCodeAt(end - 1);

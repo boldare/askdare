@@ -1,8 +1,13 @@
+import { createHash } from 'node:crypto';
 import type {
   AdminBotDayRow,
   AdminConversationSummary,
   AdminDayRow,
   AdminHandoffState,
+  AdminLiveChat,
+  AdminLiveChats,
+  AdminLiveSettings,
+  AdminLiveSettingsRecord,
   AdminRecordKey,
   AdminStore,
   AdminStoredRating,
@@ -21,7 +26,11 @@ import { type SchemaStatus, schemaStatus } from '../schema/status';
 import {
   checkAt,
   checkLimit,
+  checkLiveChat,
+  checkLiveSettingsBots,
+  checkLiveSettingsPut,
   checkRange,
+  checkUntil,
   DAY_MS,
   dayOf,
   decodeCursor,
@@ -32,6 +41,10 @@ import {
 import {
   ADMIN_PART,
   BOT_DAYS_TABLE,
+  LIVE_ATTENDS_TABLE,
+  LIVE_CHATS_TABLE,
+  LIVE_MARKS_TABLE,
+  LIVE_SETTINGS_TABLE,
   RATINGS_TABLE,
   SUMMARIES_TABLE,
   TRANSCRIPTS_TABLE,
@@ -139,6 +152,119 @@ insert into ${BOT_DAYS_TABLE} (day, bot, version, source, ${column})
 values ($1::date, $2, $3, $4, 1)
 on conflict (day, bot, version, source) do update set ${column} = ${BOT_DAYS_TABLE}.${column} + 1`;
 
+/** How long a mark keeps a late write of a removed chat out (ADR-0055). */
+const MARK_MS = 3_600_000;
+/** The most missed chats a bot keeps. A write that leaves more deletes the oldest. */
+const MAX_MISSED = 200;
+/** The most rows one cleanup statement outside `sweep()` deletes. The next one takes the rest. */
+const CLEANUP_BATCH = 100;
+
+/** SHA-256 of `parts` as JSON, hex: a mark holds this, never a conversation ID or a target. */
+const markOf = (...parts: readonly string[]): string =>
+  createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+
+/** A state's place in the order it moves in: `waiting`, `live`, `missed`. */
+const stateRank = (state: string): string =>
+  `array_position(array['waiting', 'live', 'missed'], ${state})`;
+
+/**
+ * Writes a live chat unless a mark in `$8` holds at `$9` (now). With the stored entry's target it
+ * merges. With another, it replaces the entry only when it opened later (ADR-0055). Returns the
+ * row when one was written.
+ */
+const PUT_LIVE_CHAT = `
+insert into ${LIVE_CHATS_TABLE} as c
+  (conversation_id, target, bot, state, opened_at, activity_at, by_name)
+select $1::text, $2::text, $3::text, $4::text, $5::bigint, $6::bigint, $7::text
+where not exists (
+  select 1 from ${LIVE_MARKS_TABLE} where hash = any($8::text[]) and expires_at > $9::bigint
+)
+on conflict (conversation_id) do update set
+  target = excluded.target,
+  bot = case when c.target = excluded.target then c.bot else excluded.bot end,
+  state = case
+    when c.target <> excluded.target then excluded.state
+    when ${stateRank('excluded.state')} > ${stateRank('c.state')} then excluded.state
+    else c.state
+  end,
+  opened_at = case when c.target = excluded.target then c.opened_at else excluded.opened_at end,
+  activity_at = case
+    when c.target = excluded.target then greatest(c.activity_at, excluded.activity_at)
+    else excluded.activity_at
+  end,
+  by_name = case
+    when c.target <> excluded.target then excluded.by_name
+    when excluded.by_name is not null and excluded.activity_at >= c.activity_at
+      then excluded.by_name
+    else c.by_name
+  end
+where c.target = excluded.target or excluded.opened_at > c.opened_at
+returning bot, state`;
+
+/**
+ * Deletes the missed chats of bot `$1` beyond the newest `$2`, at most `$3` at a time. Rows another
+ * write holds are left for the next trim, so two trims never wait for each other.
+ */
+const TRIM_MISSED = `
+delete from ${LIVE_CHATS_TABLE} where ctid = any(array(
+  select ctid from ${LIVE_CHATS_TABLE}
+  where conversation_id = any(array(
+    select conversation_id from ${LIVE_CHATS_TABLE}
+    where bot = $1 and state = 'missed'
+    order by opened_at desc, conversation_id desc
+    offset $2 limit $3
+  ))
+  for update skip locked
+))`;
+
+/** Marks hash `$1` until `$2`, never shortening a mark that lasts longer. */
+const MARK = `
+insert into ${LIVE_MARKS_TABLE} (hash, expires_at) values ($1, $2)
+on conflict (hash) do update
+  set expires_at = greatest(${LIVE_MARKS_TABLE}.expires_at, excluded.expires_at)`;
+
+interface LiveChatRow {
+  readonly conversation_id: string;
+  readonly target: string;
+  readonly bot: string;
+  readonly state: AdminLiveChat['state'];
+  readonly opened_at: number;
+  readonly activity_at: number;
+  readonly by_name: string | null;
+}
+const liveChatOf = (row: LiveChatRow): AdminLiveChat => ({
+  bot: row.bot,
+  conversationId: row.conversation_id,
+  target: row.target,
+  state: row.state,
+  openedAt: Number(row.opened_at),
+  activityAt: Number(row.activity_at),
+  ...(row.by_name === null ? {} : { by: row.by_name }),
+});
+
+/** A bot's live chat settings as stored (ADR-0057): `fields` is JSON text, keys in their order. */
+interface LiveSettingsRow {
+  readonly bot: string;
+  readonly version: number;
+  readonly fields: string;
+}
+const liveSettingsOf = (row: LiveSettingsRow): AdminLiveSettingsRecord => ({
+  bot: row.bot,
+  version: Number(row.version),
+  fields: JSON.parse(row.fields) as AdminLiveSettingsRecord['fields'],
+});
+const LIVE_SETTINGS_COLUMNS = 'bot, version::float8 as version, fields';
+/** The first write of a bot's settings: nothing when another write came first. */
+const INSERT_LIVE_SETTINGS = `
+insert into ${LIVE_SETTINGS_TABLE} (bot, version, fields) values ($1, 1, $2)
+on conflict (bot) do nothing
+returning ${LIVE_SETTINGS_COLUMNS}`;
+/** A later write, only over the version read. Never an upsert, which would create a bot. */
+const UPDATE_LIVE_SETTINGS = `
+update ${LIVE_SETTINGS_TABLE} set version = $3::bigint + 1, fields = $2
+where bot = $1 and version = $3::bigint
+returning ${LIVE_SETTINGS_COLUMNS}`;
+
 /** U+FFFD, the replacement character. */
 const REPLACEMENT = String.fromCodePoint(0xfffd);
 /** Lone surrogates, which `text` and `jsonb` refuse like NUL characters. */
@@ -184,6 +310,64 @@ const MAX_COST = 1_000_000;
 /** A turn's reported charge, or null for none; anything but an amount counts as none. */
 const costOf = ({ costUsd }: AdminTurnRecord): number | null =>
   typeof costUsd === 'number' && costUsd >= 0 && costUsd <= MAX_COST ? costUsd : null;
+
+type Usage = AdminTurnRecord['usage'];
+type UsageSplit = NonNullable<AdminTurnRecord['usageByModel']>;
+
+const USAGE_FIELDS = [
+  'inputTokens',
+  'cachedInputTokens',
+  'cacheWriteTokens',
+  'outputTokens',
+  'reasoningTokens',
+] as const;
+
+/** A usage's counts in the order of `USAGE_COLUMNS`. */
+const tokensOf = (usage: Usage): number[] => USAGE_FIELDS.map((field) => usage[field]);
+
+/**
+ * The turn's usage per model, when it is a split a store may use: 2 to 8 parts, each with a model
+ * name of 1 to 200 characters and whole counts, that sum to `usage` field by field. Otherwise
+ * undefined, and all of `usage` counts under `model`.
+ */
+function splitOf({ usage, usageByModel }: AdminTurnRecord): UsageSplit | undefined {
+  if (!Array.isArray(usageByModel) || usageByModel.length < 2 || usageByModel.length > 8) {
+    return undefined;
+  }
+  const parts: UsageSplit = usageByModel;
+  const named = parts.every(
+    (part) =>
+      typeof part?.model === 'string' &&
+      part.model.length >= 1 &&
+      part.model.length <= 200 &&
+      USAGE_FIELDS.every((field) => {
+        const value: unknown = part.usage?.[field];
+        return Number.isSafeInteger(value) && Number(value) >= 0;
+      }),
+  );
+  // Before the sums: a part that isn't one has no counts to read.
+  if (!named) return undefined;
+  const sums = USAGE_FIELDS.every(
+    (field) => parts.reduce((sum, part) => sum + part.usage[field], 0) === usage[field],
+  );
+  return sums ? parts : undefined;
+}
+
+/** Whether a part has anything to add: one without tokens gets no row. */
+const hasTokens = (usage: Usage): boolean => USAGE_FIELDS.some((field) => usage[field] > 0);
+
+/** `model`'s part of a split: zeros when no part names it. */
+function partOf(split: UsageSplit, model: string): Usage {
+  const sum = (field: (typeof USAGE_FIELDS)[number]): number =>
+    split.reduce((total, part) => total + (part.model === model ? part.usage[field] : 0), 0);
+  return {
+    inputTokens: sum('inputTokens'),
+    cachedInputTokens: sum('cachedInputTokens'),
+    cacheWriteTokens: sum('cacheWriteTokens'),
+    outputTokens: sum('outputTokens'),
+    reasoningTokens: sum('reasoningTokens'),
+  };
+}
 
 /** A daily row's known cost, and how many of its turns that may miss a part of. */
 const costFields = (row: {
@@ -356,8 +540,139 @@ export function postgresAdminStore(
     return result.rows as Record<string, string>[];
   };
 
+  // Each write runs under the conversation's lock, as `deleteConversation` does, so a write can't
+  // land between a delete and its mark. "Now" is this process's clock, never the database's.
+  const liveChats: AdminLiveChats = {
+    async put(chat, options) {
+      options?.signal?.throwIfAborted();
+      checkLiveChat(chat);
+      const marks = [markOf(chat.conversationId), markOf(chat.conversationId, chat.target)];
+      await transaction(db(), async (client) => {
+        await client.query(LOCK_CONVERSATIONS, [[chat.conversationId]]);
+        const [written] = await queryRows<{ bot: string; state: string }>(client, PUT_LIVE_CHAT, [
+          chat.conversationId,
+          storable(chat.target),
+          chat.bot,
+          chat.state,
+          chat.openedAt,
+          chat.activityAt,
+          chat.by === undefined ? null : storable(chat.by),
+          marks,
+          Date.now(),
+        ]);
+        if (written?.state === 'missed') {
+          await client.query(TRIM_MISSED, [written.bot, MAX_MISSED, CLEANUP_BATCH]);
+        }
+      });
+    },
+
+    async remove(conversationId, target, signal) {
+      signal?.throwIfAborted();
+      await transaction(db(), async (client) => {
+        await client.query(LOCK_CONVERSATIONS, [[conversationId]]);
+        await client.query(
+          `delete from ${LIVE_CHATS_TABLE} where conversation_id = $1 and target = $2`,
+          [conversationId, storable(target)],
+        );
+        await client.query(MARK, [markOf(conversationId, target), Date.now() + MARK_MS]);
+      });
+    },
+
+    async list(query, signal) {
+      signal?.throwIfAborted();
+      const limit = checkLimit(query.limit);
+      if (query.bots?.length === 0) return [];
+      const rows = await queryRows<LiveChatRow>(
+        db(),
+        `select conversation_id, target, bot, state, ${ms('opened_at')}, ${ms('activity_at')},
+           by_name
+         from ${LIVE_CHATS_TABLE}
+         where $1::text[] is null or bot = any($1::text[])
+         order by state = 'missed',
+           case when state = 'missed' then -opened_at else opened_at end, conversation_id
+         limit $2`,
+        [query.bots === undefined ? null : [...query.bots], limit],
+      );
+      return rows.map(liveChatOf);
+    },
+
+    async attend(who, bots, until, signal) {
+      signal?.throwIfAborted();
+      const end = checkUntil(until);
+      const now = Date.now();
+      await db().query(
+        `delete from ${LIVE_ATTENDS_TABLE} where ctid = any(array(
+           select ctid from ${LIVE_ATTENDS_TABLE} where until_at <= $1 limit $2
+         ))`,
+        [now, CLEANUP_BATCH],
+      );
+      if (end <= now) {
+        await db().query(`delete from ${LIVE_ATTENDS_TABLE} where who = $1`, [storable(who)]);
+        return;
+      }
+      await db().query(
+        `insert into ${LIVE_ATTENDS_TABLE} (who, bots, until_at) values ($1, $2, $3)
+         on conflict (who) do update set bots = excluded.bots, until_at = excluded.until_at`,
+        [storable(who), bots === undefined ? null : [...bots], end],
+      );
+    },
+
+    async desk(bot, signal) {
+      signal?.throwIfAborted();
+      const [row] = await queryRows<{ open: number; attended: boolean }>(
+        db(),
+        `select
+           (select count(*) from ${LIVE_CHATS_TABLE}
+            where bot = $1 and state <> 'missed')::float8 as open,
+           exists (select 1 from ${LIVE_ATTENDS_TABLE}
+            where until_at > $2 and (bots is null or $1 = any(bots))) as attended`,
+        [bot, Date.now()],
+      );
+      return { attended: row?.attended === true, open: Number(row?.open ?? 0) };
+    },
+  };
+
+  // One statement each, so a put is one compare-and-set: of two with the same version, the second
+  // waits for the first's row and then matches nothing.
+  const liveSettings: AdminLiveSettings = {
+    async get(bots, signal) {
+      signal?.throwIfAborted();
+      checkLiveSettingsBots(bots);
+      if (bots.length === 0) return [];
+      const rows = await queryRows<LiveSettingsRow>(
+        db(),
+        `select ${LIVE_SETTINGS_COLUMNS} from ${LIVE_SETTINGS_TABLE} where bot = any($1::text[])`,
+        [[...bots]],
+      );
+      return rows.map(liveSettingsOf);
+    },
+
+    async put(bot, value, expectedVersion, signal) {
+      signal?.throwIfAborted();
+      checkLiveSettingsPut(bot, value, expectedVersion);
+      const fields = storableJson(value);
+      const [written] =
+        expectedVersion === 0
+          ? await queryRows<LiveSettingsRow>(db(), INSERT_LIVE_SETTINGS, [bot, fields])
+          : await queryRows<LiveSettingsRow>(db(), UPDATE_LIVE_SETTINGS, [
+              bot,
+              fields,
+              expectedVersion,
+            ]);
+      if (written) return { written: true, record: liveSettingsOf(written) };
+      const [stored] = await queryRows<LiveSettingsRow>(
+        db(),
+        `select ${LIVE_SETTINGS_COLUMNS} from ${LIVE_SETTINGS_TABLE} where bot = $1`,
+        [bot],
+      );
+      return { written: false, record: stored && liveSettingsOf(stored) };
+    },
+  };
+
   return {
     name: 'postgres',
+    liveChats,
+    liveSettings,
 
     async recordTurn(record, options) {
       // Records are kept until `sweep()`: no expiry of their own, so `retentionDays` isn't needed.
@@ -379,19 +694,53 @@ export function postgresAdminStore(
         newConversation: record.newConversation,
         unanswered: record.unanswered,
         webSearchCalls: record.webSearchCalls,
+        fallback: record.fallback === true ? true : undefined,
         costUsd: costUsd ?? undefined,
         costPartial: record.costPartial,
       };
       const searches = searchesOf(record);
       const covered =
         !record.costPartial && (costUsd !== null || usage.inputTokens + usage.outputTokens === 0);
-      const tokens = [
-        usage.inputTokens,
-        usage.cachedInputTokens,
-        usage.cacheWriteTokens,
-        usage.outputTokens,
-        usage.reasoningTokens,
-      ];
+      const tokens = tokensOf(usage);
+      const split = splitOf(record);
+      // The turn counts in its model's row only. Rows go in the order of their model, so two turns
+      // that touch the same rows never wait for each other in turn.
+      const days: (string | number | null)[][] = [
+        [
+          day,
+          record.bot,
+          record.model,
+          record.source,
+          1,
+          record.outcome === 'failed' ? 1 : 0,
+          record.unanswered ? 1 : 0,
+          ...tokensOf(split ? partOf(split, record.model) : usage),
+          version,
+          searches,
+          costUsd,
+          covered ? 1 : 0,
+          record.costPartial ? 1 : 0,
+          record.fallback === true ? 1 : 0,
+        ],
+        ...(split ?? [])
+          .filter((part) => part.model !== record.model && hasTokens(part.usage))
+          .map((part) => [
+            day,
+            record.bot,
+            part.model,
+            record.source,
+            0,
+            0,
+            0,
+            ...tokensOf(part.usage),
+            version,
+            0,
+            null,
+            0,
+            0,
+            0,
+          ]),
+      ].sort((a, b) => (String(a[2]) < String(b[2]) ? -1 : String(a[2]) > String(b[2]) ? 1 : 0));
       await underLock(record.conversationId, async (client) => {
         const inserted = await client.query(
           `insert into ${TURNS_TABLE} (conversation_id, at, bot, visitor, source, model,
@@ -412,40 +761,30 @@ export function postgresAdminStore(
         );
         // The same turn again: already written and counted.
         if (inserted.rowCount === 0) return false;
-        await client.query(
-          `insert into ${TURN_DAYS_TABLE} (day, bot, model, source, turns, failed, unanswered,
-             ${USAGE_COLUMNS.join(', ')}, version, web_search_calls, cost_usd, cost_turns,
-             cost_partial_turns)
-           values ($1::date, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-             $14::float8, $15, $16)
-           on conflict (day, bot, version, model, source) do update set
-             turns = ${TURN_DAYS_TABLE}.turns + 1,
-             failed = ${TURN_DAYS_TABLE}.failed + excluded.failed,
-             unanswered = ${TURN_DAYS_TABLE}.unanswered + excluded.unanswered,
-             web_search_calls = ${TURN_DAYS_TABLE}.web_search_calls + excluded.web_search_calls,
-             cost_usd = case
-               when ${TURN_DAYS_TABLE}.cost_usd is null then excluded.cost_usd
-               else ${TURN_DAYS_TABLE}.cost_usd + coalesce(excluded.cost_usd, 0)
-             end,
-             cost_turns = ${TURN_DAYS_TABLE}.cost_turns + excluded.cost_turns,
-             cost_partial_turns =
-               ${TURN_DAYS_TABLE}.cost_partial_turns + excluded.cost_partial_turns,
-             ${USAGE_COLUMNS.map((column) => `${column} = ${TURN_DAYS_TABLE}.${column} + excluded.${column}`).join(', ')}`,
-          [
-            day,
-            record.bot,
-            record.model,
-            record.source,
-            record.outcome === 'failed' ? 1 : 0,
-            record.unanswered ? 1 : 0,
-            ...tokens,
-            version,
-            searches,
-            costUsd,
-            covered ? 1 : 0,
-            record.costPartial ? 1 : 0,
-          ],
-        );
+        for (const values of days) {
+          await client.query(
+            `insert into ${TURN_DAYS_TABLE} (day, bot, model, source, turns, failed, unanswered,
+               ${USAGE_COLUMNS.join(', ')}, version, web_search_calls, cost_usd, cost_turns,
+               cost_partial_turns, fallback_turns)
+             values ($1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+               $15::float8, $16, $17, $18)
+             on conflict (day, bot, version, model, source) do update set
+               turns = ${TURN_DAYS_TABLE}.turns + excluded.turns,
+               failed = ${TURN_DAYS_TABLE}.failed + excluded.failed,
+               unanswered = ${TURN_DAYS_TABLE}.unanswered + excluded.unanswered,
+               web_search_calls = ${TURN_DAYS_TABLE}.web_search_calls + excluded.web_search_calls,
+               fallback_turns = ${TURN_DAYS_TABLE}.fallback_turns + excluded.fallback_turns,
+               cost_usd = case
+                 when ${TURN_DAYS_TABLE}.cost_usd is null then excluded.cost_usd
+                 else ${TURN_DAYS_TABLE}.cost_usd + coalesce(excluded.cost_usd, 0)
+               end,
+               cost_turns = ${TURN_DAYS_TABLE}.cost_turns + excluded.cost_turns,
+               cost_partial_turns =
+                 ${TURN_DAYS_TABLE}.cost_partial_turns + excluded.cost_partial_turns,
+               ${USAGE_COLUMNS.map((column) => `${column} = ${TURN_DAYS_TABLE}.${column} + excluded.${column}`).join(', ')}`,
+            values,
+          );
+        }
         if (record.newConversation) {
           await client.query(bumpBotDay('conversations'), [
             day,
@@ -578,6 +917,7 @@ export function postgresAdminStore(
           failed: number;
           unanswered: number;
           web_search_calls: number;
+          fallback_turns: number;
           cost_turns: number;
           cost_partial_turns: number;
           cost_usd: number | null;
@@ -585,7 +925,7 @@ export function postgresAdminStore(
       >(
         db(),
         `select to_char(day, 'YYYY-MM-DD') as day, bot, version, model,
-           ${['turns', 'failed', 'unanswered', 'web_search_calls', 'cost_turns', 'cost_partial_turns', ...USAGE_COLUMNS].map(total).join(', ')},
+           ${['turns', 'failed', 'unanswered', 'web_search_calls', 'fallback_turns', 'cost_turns', 'cost_partial_turns', ...USAGE_COLUMNS].map(total).join(', ')},
            sum(cost_usd)::float8 as cost_usd
          from ${TURN_DAYS_TABLE} where ${where}
          group by day, bot, version, model order by day, bot, version, model`,
@@ -627,6 +967,7 @@ export function postgresAdminStore(
             unanswered: Number(row.unanswered),
             usage: usageOf(row),
             webSearchCalls: Number(row.web_search_calls),
+            fallbackTurns: Number(row.fallback_turns),
             ...costFields(row),
           }),
         ),
@@ -753,9 +1094,16 @@ export function postgresAdminStore(
       signal?.throwIfAborted();
       await transaction(db(), async (client) => {
         await client.query(LOCK_CONVERSATIONS, [[conversationId]]);
-        for (const table of [TURNS_TABLE, RATINGS_TABLE, TRANSCRIPTS_TABLE, SUMMARIES_TABLE]) {
+        for (const table of [
+          TURNS_TABLE,
+          RATINGS_TABLE,
+          TRANSCRIPTS_TABLE,
+          SUMMARIES_TABLE,
+          LIVE_CHATS_TABLE,
+        ]) {
           await client.query(`delete from ${table} where conversation_id = $1`, [conversationId]);
         }
+        await client.query(MARK, [markOf(conversationId), Date.now() + MARK_MS]);
       });
     },
 
@@ -771,8 +1119,19 @@ export function postgresAdminStore(
       // Records have whole-millisecond times: before x is before its ceiling.
       const before = Math.ceil(recordsBefore);
       let left = limit;
+      // The list of live chats first, so a schema without it fails every sweep, not some.
+      const now = Date.now();
+      for (const [table, where, bound] of [
+        [LIVE_CHATS_TABLE, 'activity_at < $1', before],
+        [LIVE_MARKS_TABLE, 'expires_at <= $1', now],
+        [LIVE_ATTENDS_TABLE, 'until_at <= $1', now],
+      ] as const) {
+        if (left === 0) break;
+        signal?.throwIfAborted();
+        left -= (await deleteBatch(table, where, bound, left, '1 as one')).length;
+      }
       const touched = new Set<string>();
-      // Records first, each delete a statement of its own: holding record locks while waiting for
+      // Then records, each delete a statement of its own: holding record locks while waiting for
       // a conversation's lock could deadlock with a write replacing the same rating.
       for (const table of [TURNS_TABLE, RATINGS_TABLE, TRANSCRIPTS_TABLE]) {
         if (left === 0) break;

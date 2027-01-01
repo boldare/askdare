@@ -1,6 +1,7 @@
+import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
-import { ADMIN_SECRET } from './support/admin';
+import { ADMIN_SECRET, IDENTITY_SECRET } from './support/admin';
 
 // Every preset in both schemes and every state the gallery renders (ADR-0008).
 const APP = 'http://localhost:3100/api/chat/embed/demo';
@@ -24,6 +25,14 @@ const STATES = [
   'live-waiting',
   'live',
   'live-ended',
+  'times',
+  'live-missed-form',
+  'live-missed-message',
+  'handoff-message',
+  'handoff-message-link',
+  'handoff-form-message',
+  'handoff-link',
+  'handoff-hidden',
 ];
 
 async function render(page: Page, query: Record<string, string>): Promise<void> {
@@ -80,10 +89,13 @@ test('a tool card inside a page', async ({ page }) => {
   await expect(reply).toHaveAttribute('data-status', 'done');
   await expect(reply.locator('[data-ask-part="tool-result"]')).toHaveCount(1);
   await page.evaluate(() => document.fonts.ready);
-  // The answer's width follows its text, whose conversation ID and time change on every run.
+  // The answer's width follows its text, whose conversation ID and time change on every run. The
+  // card's masked date fills its line on some days ("Wednesday 30 December"), and the clock's digits
+  // then decide whether it wraps, so it stays on one line while it is captured.
   await page.addStyleTag({
     content: `.inline-chat { position: fixed; top: 0; left: 0; width: 832px; }
-      .inline-chat [data-role="assistant"] [data-ask-part="message-body"] { width: 420px; }`,
+      .inline-chat [data-role="assistant"] [data-ask-part="message-body"] { width: 420px; }
+      .inline-chat [data-card-time] { overflow: hidden; white-space: nowrap; }`,
   });
   await expect(reply).toHaveScreenshot('inline-tool-card.png', {
     mask: [reply.locator('[data-card-time]'), reply.locator('[data-ask-part="bubble"]')],
@@ -175,6 +187,141 @@ test('the admin console views', async ({ page }) => {
   await page.getByRole('button', { name: 'Run doctor' }).click();
   await expect(page.getByRole('button', { name: 'Run again' })).toBeVisible({ timeout: 60_000 });
   await expect(page).toHaveScreenshot('admin-console-doctor.png');
+});
+
+// The console's Live view (ADR-0055), on the e2e console route (site/app/api/e2e-console) as the
+// reviewer of its `console-visual` bot: a chat with the visitor's message, a reply and a draft, on
+// a laptop in light and dark and on a phone. Waits and times move with the clock, so
+// their text is hidden: the console gives every <time> one width, and a row's wait goes with the
+// rest of its line, whose text moves with it. No masks, which would also cover the controls above
+// the thread for a time scrolled out of it. One sign-in, under the route's limit of 5 a minute.
+test('the admin console Live view', async ({ browser, page }) => {
+  test.setTimeout(120_000);
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const claims = { sub: 'e2e-visual', name: 'Tom', aud: 'askdare:admin', iat: now, exp: now + 300 };
+  const unsigned = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(claims)}`;
+  const identity = `${unsigned}.${createHmac('sha256', IDENTITY_SECRET).update(unsigned).digest('base64url')}`;
+  const route = 'http://localhost:3100/api/e2e-console';
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${route}/admin#identity=${identity}`);
+
+  // A chat an earlier attempt left would change the picture: end it, or take it off the list.
+  const rows = page.locator('.ac-live-row');
+  await expect(page.getByText('Nobody is waiting').or(rows.first())).toBeVisible({
+    timeout: 20_000,
+  });
+  for (let left = await rows.count(); left > 0; left = await rows.count()) {
+    await rows.first().click();
+    const end = page.getByRole('button', { name: 'End chat', exact: true });
+    const done = page.getByRole('button', { name: 'Done', exact: true });
+    await expect(end.or(done)).toBeVisible();
+    if (await end.isVisible()) {
+      await end.click();
+      await expect(page.getByText('This chat ended. The bot is back.')).toBeVisible();
+      await page.getByRole('button', { name: 'Back to the list' }).click();
+    } else {
+      await done.click();
+    }
+    await expect(rows).toHaveCount(left - 1, { timeout: 20_000 });
+  }
+  await page.getByRole('switch', { name: 'Taking chats' }).check();
+
+  const visitorContext = await browser.newContext();
+  const visitor = await visitorContext.newPage();
+  await visitor.goto(`${route}/embed/console-visual`);
+  const field = visitor.getByRole('textbox', { name: 'Type your message…' });
+  await field.fill('Hello');
+  await field.press('Enter');
+  await expect(
+    visitor.locator('[data-ask-part="message"][data-role="assistant"]').last(),
+  ).toHaveAttribute('data-status', 'done');
+  await visitor.getByRole('button', { name: 'Talk to a person' }).click();
+  await expect(visitor.locator('[data-ask-part="notice"][data-state="waiting"]')).toBeVisible();
+  await field.fill('My order hasn’t arrived yet.');
+  await field.press('Enter');
+
+  await expect(rows).toHaveCount(1, { timeout: 20_000 });
+  await rows.first().click();
+  const thread = page.getByRole('list', { name: 'Messages' });
+  await expect(thread.getByText('My order hasn’t arrived yet.')).toBeVisible();
+  const reply = page.getByRole('textbox', { name: 'Reply to the visitor' });
+  await reply.fill('Hi, I’m Tom. Let me look into it.');
+  await reply.press('Enter');
+  await expect(thread.getByText('Hi, I’m Tom. Let me look into it.')).toBeVisible();
+  await expect(page.getByText('In a live chat · Tom')).toBeVisible({ timeout: 20_000 });
+  await reply.fill('Your order left our warehouse');
+  await visitorContext.close();
+  // The console's CSP blocks a style element, so also `stylePath`, but not a constructed sheet.
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('time, .ac-live-row-meta { visibility: hidden }');
+    document.adoptedStyleSheets.push(sheet);
+  });
+  await expect(thread.locator('time').first()).toBeHidden();
+  await page.evaluate(() => document.fonts.ready);
+
+  await expect(page).toHaveScreenshot('admin-console-live.png');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page).toHaveScreenshot('admin-console-live-dark.png');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect(page).toHaveScreenshot('admin-console-live-phone.png');
+});
+
+// The Live view's Settings (ADR-0057), on the e2e settings route (site/app/api/e2e-settings) as the
+// owner of its `settings-visual` bot, with two saved values: on a laptop in light and dark and on a
+// phone. A retry finds them saved and Save changes nothing, so Settings close and open again before
+// the pictures, which then show the stored state with no status line. The times of the changes are
+// hidden: the console gives each of them one width. One sign-in, under the route's limit of 5 a
+// minute.
+test('the admin console live chat settings', async ({ page }) => {
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const claims = {
+    sub: 'e2e-settings-visual',
+    name: 'Tom',
+    aud: 'askdare:admin',
+    iat: now,
+    exp: now + 300,
+  };
+  const unsigned = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(claims)}`;
+  const identity = `${unsigned}.${createHmac('sha256', IDENTITY_SECRET).update(unsigned).digest('base64url')}`;
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`http://localhost:3100/api/e2e-settings/admin#identity=${identity}`);
+
+  const toggle = page.getByRole('button', { name: 'Settings', exact: true });
+  const form = page.locator('.ac-ls form');
+  await toggle.click();
+  await expect(form).toBeVisible();
+  await page.getByLabel('Minutes a visitor waits').fill('5');
+  await page.getByRole('checkbox', { name: 'Show colleagues’ names to visitors' }).uncheck();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(form.getByRole('status')).toHaveText(
+    /^(Saved\. New requests use it within 30 seconds\.|Nothing has changed\.)$/,
+  );
+  await toggle.click();
+  await expect(page.getByText('Nobody is waiting')).toBeVisible({ timeout: 20_000 });
+  await toggle.click();
+  await expect(form).toBeVisible();
+  await expect(page.locator('[data-field="waitMinutes"]')).toContainText(
+    'Saved in the console: 5.',
+  );
+  // The console's CSP blocks a style element, so also `stylePath`, but not a constructed sheet.
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('time { visibility: hidden }');
+    document.adoptedStyleSheets.push(sheet);
+  });
+  await expect(form.locator('time').first()).toBeHidden();
+  await page.evaluate(() => document.fonts.ready);
+
+  await expect(page).toHaveScreenshot('admin-console-live-settings.png');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page).toHaveScreenshot('admin-console-live-settings-dark.png');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect(page).toHaveScreenshot('admin-console-live-settings-phone.png');
 });
 
 // The public demo console (0.8-e1): signed in from the site as its reviewer, the Bots view and

@@ -3,8 +3,10 @@ import { setupServer } from 'msw/node';
 import type { ConversationItem } from 'openai/resources/conversations/items';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { historyMessage } from '../conversations/history';
+import { historyMessage, historyPageFromItems } from '../conversations/history';
+import { historyReader } from '../conversations/provider-history';
 import { defineTool, readToolReplies, readToolUi } from '../tools/define-tool';
+import { HANDOFF, handoffOutput } from '../tools/handoff';
 import { fromConversationItem } from './items';
 import { testConversations } from './testing/conversations';
 import { OPENAI_TEST_BASE_URL } from './testing/msw';
@@ -119,6 +121,8 @@ describe('listMessages', () => {
         attachments: 0,
       },
     ]);
+    // The store doesn't know when OpenAI wrote them (ADR-0058).
+    for (const message of messages) expect(message).not.toHaveProperty('at');
   });
 
   it('shows commentary as the answer when no answer followed it, as before reply options', async () => {
@@ -525,5 +529,83 @@ describe('historyMessage of a conversation item', () => {
     const message = item.type === 'message' ? historyMessage(item) : undefined;
     expect(message?.text).toBe('Plans start at 10 EUR. [1] Use grid[2][2].');
     expect(message?.citations).toEqual([{ index: 1, title: 'pricing.md', url: undefined }]);
+  });
+});
+
+describe('the internal fields of a history page of OpenAI items (ADR-0055)', () => {
+  const AT = Date.UTC(2026, 11, 28, 10);
+  const say = (id: string, role: 'user' | 'assistant' | 'developer', text: string) => ({
+    id,
+    type: 'message',
+    role,
+    status: 'completed',
+    content: [
+      role === 'assistant'
+        ? { type: 'output_text', text, annotations: [], logprobs: [] }
+        : { type: 'input_text', text },
+    ],
+  });
+  const OLDEST_FIRST = [
+    say('msg_u', 'user', 'I want a person'),
+    {
+      id: 'fc_h',
+      type: 'function_call',
+      call_id: 'call_h',
+      name: HANDOFF,
+      arguments: JSON.stringify({ reason: 'complaint', summary: 'Wants a refund.' }),
+      status: 'completed',
+    },
+    {
+      id: 'fco_h',
+      type: 'function_call_output',
+      call_id: 'call_h',
+      output: handoffOutput('waiting'),
+    },
+    say('msg_a', 'assistant', 'Someone from the team will join.'),
+    say('msg_n1', 'developer', `[askdare:live] waiting ${AT} console:${'a'.repeat(32)}`),
+    say('msg_n2', 'developer', `[askdare:live] visitor ${AT + 1_000}`),
+    say('msg_v', 'user', 'Are you there?'),
+    say('msg_n3', 'developer', `[askdare:live] live ${AT + 2_000} console:${'a'.repeat(32)}`),
+    say('msg_n4', 'developer', `[askdare:live] person ${AT + 2_000} Anna`),
+    say('msg_p', 'assistant', 'Hello, Anna here.'),
+    say('msg_later', 'user', 'A question for the bot'),
+    say('msg_b', 'assistant', 'An answer.'),
+  ];
+
+  it("reads the model's reason and summary, and the visitor's messages to a person", () => {
+    const page = historyPageFromItems(
+      OLDEST_FIRST.map((item) => fromConversationItem(item as unknown as ConversationItem)),
+      { names: true },
+    );
+    expect(page.asked).toEqual(
+      new Map([['msg_a', { reason: 'complaint', summary: 'Wants a refund.' }]]),
+    );
+    expect(page.toPerson).toEqual(new Set(['msg_v']));
+    expect(page.messages.find((message) => message.id === 'msg_p')).toMatchObject({
+      author: 'person',
+      name: 'Anna',
+    });
+    expect(page.messages.find((message) => message.id === 'msg_v')).not.toHaveProperty('author');
+  });
+
+  it("comes through OpenAI's history reader as it is", async () => {
+    server.use(
+      http.get(`${OPENAI_TEST_BASE_URL}/conversations/conv_live/items`, () =>
+        HttpResponse.json({
+          object: 'list',
+          data: OLDEST_FIRST.toReversed(),
+          first_id: 'msg_b',
+          last_id: 'msg_u',
+          has_more: false,
+        }),
+      ),
+    );
+    const read = historyReader(conversations.store);
+    const page = await read?.('conv_live', { names: true });
+    expect(page?.asked?.get('msg_a')).toEqual({ reason: 'complaint', summary: 'Wants a refund.' });
+    expect(page?.toPerson).toEqual(new Set(['msg_v']));
+    // OpenAI's items have no time, and none is made up (ADR-0058).
+    expect(page?.messages.length).toBeGreaterThan(0);
+    for (const message of page?.messages ?? []) expect(message).not.toHaveProperty('at');
   });
 });

@@ -141,6 +141,7 @@ function makeHandler(bots: readonly Bot[], extra: Partial<HandlerConfig> = {}): 
     onError: () => {},
   });
   return createRequestHandler({
+    openaiFiles: () => gateway,
     bots,
     basePath: '/api/chat',
     assets,
@@ -424,6 +425,52 @@ describe('POST /eval: a run', () => {
     // No answer unless asked for (`--answers`).
     expect(run.answer).toBeUndefined();
     expect(turns[0]).toMatchObject({ source: 'eval', context: { locale: 'en' }, attachments: [] });
+  });
+
+  it("holds each turn's first call at what the bot's provider can write", async () => {
+    const limits = createLimits({ store: memoryStore() });
+    const begun: (number | undefined)[] = [];
+    const handler = makeHandler([define()], {
+      gateway: () => ({ ...gateway, defaultMaxOutputTokens: 4_096 }),
+      limits: {
+        ...limits,
+        beginEvalTurn: (target, keys) => {
+          begun.push(keys.maxOutputTokens);
+          return limits.beginEvalTurn(target, keys);
+        },
+      },
+    });
+    await result(await runCase(handler, testCase({ turns: ['Team plan?', 'And a year?'] })));
+    expect(begun).toEqual([4_096, 4_096]);
+  });
+
+  it('holds each later call at what the turn asks for', async () => {
+    const limits = createLimits({ store: memoryStore() });
+    const extended: (number | undefined)[] = [];
+    const handler = makeHandler([define()], {
+      gateway: () => ({
+        ...gateway,
+        runTurn: async (request) => {
+          await request.reserveCall?.(1_536);
+          return gateway.runTurn(request);
+        },
+      }),
+      limits: {
+        ...limits,
+        beginEvalTurn: async (target, keys) => {
+          const reservation = await limits.beginEvalTurn(target, keys);
+          return {
+            ...reservation,
+            extend: (tokens) => {
+              extended.push(tokens);
+              return reservation.extend(tokens);
+            },
+          };
+        },
+      },
+    });
+    await result(await runCase(handler));
+    expect(extended).toEqual([1_536]);
   });
 
   it('includes the answer only when asked', async () => {

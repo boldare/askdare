@@ -64,6 +64,7 @@ const EN = {
   'handoff.missed':
     'Nobody could join right now. The team has your request and will get back to you if you left a way to reach you.',
   'handoff.person': 'Team',
+  'handoff.joinNotice': 'People from our team can read this chat and join it.',
   'form.submit': 'Send',
   'form.done': 'Thanks! We’ve received your details.',
   'form.optional': '(optional)',
@@ -214,6 +215,7 @@ const PL: Dictionary = {
   'handoff.missed':
     'Nikt nie mógł teraz dołączyć. Zespół ma Twoją prośbę i odezwie się, jeśli ma jak się z Tobą skontaktować.',
   'handoff.person': 'Zespół',
+  'handoff.joinNotice': 'Osoby z naszego zespołu mogą czytać tę rozmowę i do niej dołączyć.',
   'form.submit': 'Wyślij',
   'form.done': 'Dziękujemy! Otrzymaliśmy Twoje dane.',
   'form.optional': '(opcjonalnie)',

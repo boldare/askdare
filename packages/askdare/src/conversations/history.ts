@@ -4,16 +4,22 @@ import { rewriteMarkers } from '../knowledge/markers';
 import { citationKey } from '../knowledge/passages';
 import type { ApprovalState } from '../protocol/approval';
 import type { FormPurpose, HistoryForm } from '../protocol/forms';
-import type { HandoffState } from '../protocol/handoff';
+import type { HandoffState, HandoffWords } from '../protocol/handoff';
 import {
   type HistoryCitation,
   type HistoryMessage,
+  isInstant,
   type LiveNotice,
   MAX_NOTICES,
 } from '../protocol/history';
 import { normalizeReplies } from '../protocol/replies';
 import { isToolUiList, MAX_TOOL_UI, type ToolUi } from '../protocol/tool-ui';
-import { HANDOFF, handoffArguments, readHandoffOutput } from '../tools/handoff';
+import {
+  HANDOFF,
+  type HandoffArguments,
+  handoffArguments,
+  readHandoffOutput,
+} from '../tools/handoff';
 import {
   APPROVAL_OUTPUTS,
   isApprovalOutput,
@@ -27,6 +33,7 @@ import {
   isFormValues,
   type LiveNote,
   type LiveState,
+  type MissedRequest,
   storedHandoffNote,
   storedLiveNote,
 } from './handoff-notes';
@@ -65,11 +72,16 @@ export interface RawPage<Item> {
  * before a store cursor (a store may cap `limit`), the same ones each time for the same cursor:
  * stores are append-only. `next` is where the following older page ends; absent at the
  * conversation's start.
+ *
+ * With `leads`, an item it accepts right before a turn's start belongs to that turn, so no page
+ * starts between the two. That takes one more read, of a single item, when a store page starts at
+ * the turn's own start.
  */
 export async function pageOfTurns<Item>(
   read: (before: string | undefined, limit: number) => Promise<RawPage<Item>>,
   startsTurn: (item: Item) => boolean,
   from: HistoryPosition | undefined,
+  leads?: (item: Item) => boolean,
 ): Promise<{ readonly items: readonly Item[]; readonly next?: HistoryPosition | undefined }> {
   const skip = from?.skip ?? 0;
   // A full page past the items already shown, where the store's own page limit allows it.
@@ -77,22 +89,35 @@ export async function pageOfTurns<Item>(
   let items = page.items.slice(0, Math.max(0, page.items.length - skip));
   const after = (before: string | undefined): HistoryPosition | undefined =>
     before === undefined ? undefined : { before, skip: 0 };
+  /** The page that starts at a store page's oldest item, whose lead may be on the page before. */
+  const fromEdge = async (whole: readonly Item[], before: string | undefined) => {
+    if (leads && before !== undefined) {
+      const older = await read(before, 1);
+      const lead = older.items.at(-1);
+      if (lead !== undefined && leads(lead)) {
+        return { items: [lead, ...whole], next: after(older.before) };
+      }
+    }
+    return { items: whole, next: after(before) };
+  };
   for (let reads = 1; ; reads += 1) {
     const [oldest] = items;
-    if (oldest !== undefined && startsTurn(oldest)) return { items, next: after(page.before) };
+    if (oldest !== undefined && startsTurn(oldest)) return fromEdge(items, page.before);
     const cursor = page.before;
     if (cursor === undefined) return { items };
     if (reads >= MAX_READS) return { items, next: after(cursor) };
     page = await read(cursor, HISTORY_ITEMS);
-    const start = page.items.findLastIndex(startsTurn);
+    let start = page.items.findLastIndex(startsTurn);
     if (start === -1) {
       items = [...page.items, ...items];
       continue;
     }
-    items = [...page.items.slice(start), ...items];
+    if (start === 0) return fromEdge([...page.items, ...items], page.before);
+    const lead = page.items[start - 1];
+    if (lead !== undefined && leads?.(lead)) start -= 1;
     // The items older than the turn's start stay for the next page, read again from this cursor.
     return {
-      items,
+      items: [...page.items.slice(start), ...items],
       next: start === 0 ? after(page.before) : { before: cursor, skip: page.items.length - start },
     };
   }
@@ -101,7 +126,21 @@ export async function pageOfTurns<Item>(
 const startsStoredTurn = (item: StoredItem): boolean =>
   item.type === 'message' && item.role === 'user';
 
+/** The note before a visitor's message to a person, which marks that message (ADR-0044). */
+export const leadsToPerson = (item: StoredItem): boolean =>
+  storedLiveNote(item)?.kind === 'visitor';
+
 type StoredMessage = Extract<StoredItem, { type: 'message' }>;
+
+/** A stored item, maybe with the time a store's `page()` gives it (`PositionedItem.at`). */
+type TimedItem = StoredItem & { readonly at?: number | undefined };
+
+/**
+ * A store's time, when it is one (ADR-0058). A custom store's 0, fraction, negative number,
+ * `NaN` or instant no `Date` holds is left out, so it can't make a client refuse the page.
+ */
+const storedTime = (at: number | undefined): number | undefined =>
+  at !== undefined && isInstant(at) ? at : undefined;
 
 /**
  * Maps one stored message to a visible message: visitors' and assistants' messages only, without
@@ -179,12 +218,27 @@ interface Turn {
   /** Handoff and form notes in this turn, oldest first (ADR-0030, ADR-0031). */
   readonly notes: HandoffNote[];
   /** Live chat states noted in this turn, oldest first (ADR-0044). */
-  readonly live: LiveState[];
+  readonly live: TurnLive[];
   /**
    * The call its answer asked the visitor to approve (ADR-0038), and how it ended once answered;
    * `null` once its card couldn't be shown, which still takes the turn's one card.
    */
   approval?: TurnApproval | null;
+  /**
+   * Set on the turn that a missed chat's offer starts (ADR-0056, decision 4): the request nobody
+   * joined. Its answer is the offer's entry, which is never rated and never has cards or options.
+   */
+  readonly offer?: MissedRequest | undefined;
+}
+
+/** A live chat's state note in a turn. */
+interface TurnLive {
+  readonly state: LiveState;
+  /**
+   * A `live` note that a person's note of the same time follows: a person's first message, which
+   * opens a chat when none is open (ADR-0055, decision 8). A long chat's copy comes while one is.
+   */
+  joins: boolean;
 }
 
 interface TurnApproval {
@@ -220,14 +274,17 @@ export interface FormOrigin {
         readonly reason: 'visitor_asked' | 'cannot_help' | 'complaint' | 'sensitive' | 'sales';
         readonly trigger: 'model' | 'visitor';
         readonly summary?: string | undefined;
+        /** The `id` of the live chat request nobody joined, for the form offered after it. */
+        readonly missed?: string | undefined;
       }
     | undefined;
 }
 
 /**
- * Splits the items, oldest first, into turns at each visitor message, and maps the visible ones
- * to messages. A call that failed while running has no output, as in the live turn, where only
- * successful calls define options and payloads. The oldest turn may start before the page does.
+ * Splits the items, oldest first, into turns at each visitor message and at each missed chat's offer
+ * (ADR-0056, decision 4), and maps the visible ones to messages. A call that failed while running
+ * has no output, as in the live turn, where only successful calls define options and payloads. The
+ * oldest turn may start before the page does.
  *
  * Guardrail notes (ADR-0022) settle the answers before them in their turn: `allowed` shows them,
  * `withheld` hides them, `replaced` hides them and shows the assistant message after the note.
@@ -240,9 +297,12 @@ function readTurns(
   knowledge: boolean,
   approve: ApprovalReader | undefined,
   names: boolean,
-): { messages: HistoryMessage[]; turns: Turn[] } {
+): { messages: HistoryMessage[]; turns: Turn[]; toPerson: Set<string> } {
   const messages: HistoryMessage[] = [];
   const turns: Turn[] = [];
+  // The visitor's messages to a person, each after a `visitor` note (ADR-0044).
+  const toPerson = new Set<string>();
+  let visitor = false;
   const outputs = new Map<string, string>();
   const newTurn = (): Turn => ({ calls: [], answer: undefined, plain: true, notes: [], live: [] });
   // A person's message follows its note (ADR-0044): theirs, not an answer of the turn.
@@ -251,6 +311,8 @@ function readTurns(
     | undefined;
   // A form's values follow its sent note; anywhere else, the same text is a visitor's message.
   let afterSentNote = false;
+  // The state note right before this item, while it is a `live` one, with its time.
+  let opening: { readonly entry: TurnLive; readonly at: number } | undefined;
   let turn = newTurn();
   const hidden = new Set<number>();
   // The turn's answers since its last note, and whether the next answer is a replacement.
@@ -294,17 +356,30 @@ function readTurns(
     turns.push(turn);
   };
   for (const item of oldestFirst) {
+    const before = opening;
+    opening = undefined;
     const followsSent = afterSentNote;
     afterSentNote = false;
     if (followsSent && isFormValues(item)) continue;
     const author = person;
     person = undefined;
+    const toTeam = visitor;
+    visitor = false;
     const live = storedLiveNote(item);
     if (live) {
-      if (live.kind === 'state') turn.live.push(live.state);
-      else if (live.kind === 'person') person = live;
+      if (live.kind === 'state') {
+        const entry: TurnLive = { state: live.state, joins: false };
+        turn.live.push(entry);
+        if (live.state === 'live') opening = { entry, at: live.at };
+      } else if (live.kind === 'person') {
+        person = live;
+        if (before?.at === live.at) before.entry.joins = true;
+      } else {
+        visitor = true;
+      }
       continue;
     }
+    if (toTeam && item.type === 'message' && item.role === 'user') toPerson.add(item.id);
     if (author && item.type === 'message' && item.role === 'assistant') {
       // Never rated, never settled by a guardrail, never carrying the turn's cards or options.
       const message = historyMessage(item, false);
@@ -321,6 +396,18 @@ function readTurns(
       continue;
     }
     const handoff = storedHandoffNote(item);
+    if (handoff?.kind === 'handoff' && handoff.missed) {
+      // The offer is the latest answer once it shows, as in askdare's chat: a press before the
+      // visitor's next message, and a live chat it opens, go with it. The missed chat's own notes
+      // came before it.
+      close();
+      turn = { ...newTurn(), offer: handoff.missed };
+      messages.push({ id: item.id, role: 'assistant', text: '', citations: [], attachments: 0 });
+      // Never unsettled: no output check hides it.
+      turn.answer = messages.length - 1;
+      turn.notes.push(handoff);
+      continue;
+    }
     if (handoff) {
       turn.notes.push(handoff);
       afterSentNote = handoff.kind === 'form' && handoff.state === 'sent';
@@ -383,7 +470,7 @@ function readTurns(
     }
   }
   close();
-  if (hidden.size === 0) return { messages, turns };
+  if (hidden.size === 0) return { messages, turns, toPerson };
   // Indices shift once hidden answers go; a turn whose answer went has none.
   const kept: HistoryMessage[] = [];
   const moved = new Map<number, number>();
@@ -395,26 +482,45 @@ function readTurns(
   for (const each of turns) {
     each.answer = each.answer === undefined ? undefined : moved.get(each.answer);
   }
-  return { messages: kept, turns };
+  return { messages: kept, turns, toPerson };
 }
 
 /**
  * Each turn's handoff state and forms, from its `handoff` and `show_form` calls and from the notes
  * the server wrote (ADR-0030, ADR-0031). A note that names a form's call settles that form, and a
- * handoff state that names one goes to the answer the form is under.
+ * handoff state that names one goes to the answer the form is under. The site's words while nobody
+ * was available (ADR-0056) go with the state: a later note of the same handoff keeps them, such as
+ * its form's `saved`, and a newer handoff on that answer replaces them. A missed chat's offer
+ * (ADR-0056, decision 4) is read as a press while nobody is available, on the turn it starts. Its
+ * form finds that turn by call ID, in whatever order the offer's notes were stored.
  */
 function readHandoffs(
   turns: readonly Turn[],
   current: LiveState | undefined,
 ): {
   readonly states: (HandoffState | undefined)[];
+  readonly words: (HandoffWords | undefined)[];
   readonly forms: ShownForm[][];
   readonly origins: Map<string, FormOrigin>;
+  /** The arguments of each turn's handoff call that ran. */
+  readonly asked: (HandoffArguments | undefined)[];
 } {
   const states: (HandoffState | undefined)[] = turns.map(() => undefined);
+  const asked: (HandoffArguments | undefined)[] = turns.map(() => undefined);
+  const words: (HandoffWords | undefined)[] = turns.map(() => undefined);
+  // The call of the handoff each turn's words came with.
+  const wordsCall: (string | undefined)[] = turns.map(() => undefined);
   const forms: ShownForm[][] = turns.map(() => []);
   const origins = new Map<string, FormOrigin>();
   const owner = new Map<string, { turn: number; form: number }>();
+  // Each offer's call, with the turn it starts and the request nobody joined.
+  const offers = new Map<string, { readonly turn: number; readonly missed: MissedRequest }>();
+  turns.forEach((turn, index) => {
+    const [first] = turn.notes;
+    if (turn.offer && first?.kind === 'handoff' && first.callId !== undefined) {
+      if (!offers.has(first.callId)) offers.set(first.callId, { turn: index, missed: turn.offer });
+    }
+  });
   const show = (turn: number, callId: string, name: string, purpose: FormPurpose): void => {
     if (owner.has(callId)) return;
     const list = forms[turn];
@@ -439,9 +545,12 @@ function readHandoffs(
         if (!result) continue;
         handedOff = true;
         states[index] = result.state;
+        words[index] = result.words;
+        wordsCall[index] = call.callId;
+        const args = handoffArguments(call.arguments);
+        asked[index] = args;
         if (result.form && result.purpose) {
           show(index, call.callId, result.form, result.purpose);
-          const args = handoffArguments(call.arguments);
           origins.set(call.callId, {
             ...(result.locale ? { locale: result.locale } : {}),
             handoff: {
@@ -456,9 +565,26 @@ function readHandoffs(
   });
   turns.forEach((turn, index) => {
     for (const note of turn.notes) {
+      const offer = note.kind === 'form' ? offers.get(note.callId) : undefined;
+      if (offer && note.kind === 'form' && note.state === 'shown' && note.purpose !== undefined) {
+        show(offer.turn, note.callId, note.name, note.purpose);
+        const { id, reason, trigger } = offer.missed;
+        origins.set(note.callId, {
+          ...(note.locale ? { locale: note.locale } : {}),
+          handoff: { reason, trigger, missed: id },
+        });
+        continue;
+      }
       if (note.kind === 'handoff') {
         const target = note.callId === undefined ? undefined : owner.get(note.callId);
-        states[target?.turn ?? index] = note.state;
+        const at = target?.turn ?? index;
+        states[at] = note.state;
+        if (note.words) {
+          words[at] = note.words;
+          wordsCall[at] = note.callId;
+        } else if (note.callId === undefined || note.callId !== wordsCall[at]) {
+          words[at] = undefined;
+        }
       } else if (note.state === 'shown' && note.purpose !== undefined) {
         show(index, note.callId, note.name, note.purpose);
         origins.set(note.callId, {
@@ -476,16 +602,30 @@ function readHandoffs(
     }
   });
   // A live chat's states go to the answer under which it was asked (ADR-0044): the turn whose
-  // handoff is `waiting`, or the turn its first note is in when the visitor's button asked.
+  // handoff is `waiting`, or the turn its first note is in when the visitor's button asked. A
+  // chat a colleague joined though nobody asked (ADR-0055, decision 8) goes to the newest answer
+  // before its first note, as a press of the button would.
   let chat: number | undefined;
+  // Whether a chat is open as the notes go: none before the first, nor once it ended or was missed.
+  let open = false;
   turns.forEach((turn, index) => {
-    for (const state of turn.live) {
+    for (const { state, joins } of turn.live) {
       if (state === 'waiting') {
         // The newest turn up to here whose own handoff waits: the model's call, or the form's note.
         const asked = states.slice(0, index + 1).lastIndexOf('waiting');
         chat = asked === -1 ? index : asked;
+      } else if (state === 'live' && joins && !open) {
+        const answered = turns
+          .slice(0, index + 1)
+          .findLastIndex((each) => each.answer !== undefined);
+        chat = answered === -1 ? index : answered;
       }
-      if (chat !== undefined) states[chat] = state;
+      open = state === 'waiting' || state === 'live';
+      if (chat !== undefined) {
+        states[chat] = state;
+        // A live chat needed someone available: words from before it no longer apply.
+        words[chat] = undefined;
+      }
     }
   });
   // Only one live chat can be going on, the newest: one this page shows as going on while a newer
@@ -498,7 +638,7 @@ function readHandoffs(
     if (index !== newest) states[index] = 'ended';
     else if (current !== undefined) states[index] = current;
   });
-  return { states, forms, origins };
+  return { states, words, forms, origins, asked };
 }
 
 /**
@@ -576,7 +716,7 @@ function turnUi(reader: UiReader, calls: readonly StoredCall[]): readonly ToolUi
  * stored items of any store, OpenAI's mapped through `fromConversationItem`.
  */
 export function historyFromItems(
-  oldestFirst: readonly StoredItem[],
+  oldestFirst: readonly TimedItem[],
   request: Omit<HistoryRequest, 'signal'>,
 ): HistoryMessage[] {
   return historyPageFromItems(oldestFirst, request).messages;
@@ -589,7 +729,7 @@ export function historyFromItems(
  * redacted one included (ADR-0045).
  */
 export function historyPageFromItems(
-  oldestFirst: readonly StoredItem[],
+  oldestFirst: readonly TimedItem[],
   {
     replies,
     ui,
@@ -605,8 +745,10 @@ export function historyPageFromItems(
   readonly generated: string[];
   readonly origins?: ReadonlyMap<string, FormOrigin> | undefined;
   readonly waiting?: ReadonlyMap<string, string> | undefined;
+  readonly asked?: ReadonlyMap<string, HandoffArguments> | undefined;
+  readonly toPerson?: ReadonlySet<string> | undefined;
 } {
-  const { messages, turns } = readTurns(
+  const { messages, turns, toPerson } = readTurns(
     oldestFirst,
     checked,
     knowledge !== undefined,
@@ -614,6 +756,12 @@ export function historyPageFromItems(
     names,
   );
   const handoffs = readHandoffs(turns, live);
+  const asked = new Map<string, HandoffArguments>();
+  turns.forEach(({ answer }, index) => {
+    const message = answer === undefined ? undefined : messages[answer];
+    const args = handoffs.asked[index];
+    if (message && args) asked.set(message.id, args);
+  });
   turns.forEach(({ answer }, index) => {
     const message = answer === undefined ? undefined : messages[answer];
     const state = handoffs.states[index];
@@ -621,10 +769,17 @@ export function historyPageFromItems(
     if (answer === undefined || !message || (state === undefined && forms.length === 0)) return;
     messages[answer] = {
       ...message,
-      ...(state === undefined ? {} : { handoff: { state } }),
+      ...(state === undefined ? {} : { handoff: { state, ...handoffs.words[index] } }),
       ...(forms.length > 0 ? { forms } : {}),
     };
   });
+  // The entries of missed chats' offers: a handoff and a form only, never rated or with options.
+  const offerIds = new Set(
+    turns.flatMap(({ answer, offer }) => {
+      const message = offer && answer !== undefined ? messages[answer] : undefined;
+      return message ? [message.id] : [];
+    }),
+  );
   // What happened in a live chat, after the message it followed (ADR-0044).
   const notices = liveNotices(oldestFirst, new Set(messages.map(({ id }) => id)), names);
   messages.forEach((message, index) => {
@@ -643,7 +798,7 @@ export function historyPageFromItems(
   // An answer that asks for approval is a question, not one to rate.
   const rated = turns.flatMap(({ answer, plain, approval: card }) => {
     const message = answer === undefined || !plain || card ? undefined : messages[answer];
-    return message ? [message.id] : [];
+    return message && !offerIds.has(message.id) ? [message.id] : [];
   });
   // A redacted answer is still the model's (ADR-0045); a card without text has nothing to mark.
   const generated = messages.flatMap(({ id, role, author, text }) =>
@@ -666,6 +821,7 @@ export function historyPageFromItems(
     replies &&
     latest?.role === 'assistant' &&
     latest.author === undefined &&
+    !offerIds.has(latest.id) &&
     last?.plain &&
     !last.approval
   ) {
@@ -679,12 +835,24 @@ export function historyPageFromItems(
     const offered = items && normalizeReplies(items);
     if (offered) messages[messages.length - 1] = { ...latest, replies: offered };
   }
+  // Each message has the time of the item whose ID it carries (ADR-0058).
+  const times = new Map<string, number>();
+  for (const item of oldestFirst) {
+    const at = storedTime(item.at);
+    if (at !== undefined) times.set(item.id, at);
+  }
+  messages.forEach((message, index) => {
+    const at = times.get(message.id);
+    if (at !== undefined) messages[index] = { ...message, at };
+  });
   return {
     messages,
     rated,
     generated,
     ...(handoffs.origins.size > 0 ? { origins: handoffs.origins } : {}),
     ...(waiting.size > 0 ? { waiting } : {}),
+    ...(asked.size > 0 ? { asked } : {}),
+    ...(toPerson.size > 0 ? { toPerson } : {}),
   };
 }
 
@@ -694,12 +862,13 @@ export function historyPageFromItems(
  * apart.
  */
 export function itemHistory(store: ConversationStore): HistoryReader {
-  return async (conversationId, { signal, before, replies, ...request }) => {
+  return async (conversationId, { signal, before, replies, toPerson, ...request }) => {
     try {
       const { items, next } = await pageOfTurns(
         (cursor, limit) => store.page(conversationId, { before: cursor, limit, signal }),
         startsStoredTurn,
         before,
+        toPerson ? leadsToPerson : undefined,
       );
       // Options belong to the latest answer, which only the latest page has.
       const page = historyPageFromItems(items, {

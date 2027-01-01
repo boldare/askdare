@@ -15,6 +15,12 @@ export type {
   AdminDays,
   AdminHandoffCounts,
   AdminHandoffState,
+  AdminLiveChat,
+  AdminLiveChats,
+  AdminLiveSettings,
+  AdminLiveSettingsChange,
+  AdminLiveSettingsPut,
+  AdminLiveSettingsRecord,
   AdminPage,
   AdminRange,
   AdminRatingQuery,
@@ -42,9 +48,13 @@ export type {
   HandoffAvailabilityContext,
   HandoffConfig,
   HandoffLimits,
+  HandoffLink,
+  HandoffUnavailable,
   KnowledgeConfig,
   LiveChatConfig,
   LiveChatLimits,
+  LiveJoin,
+  LiveWholeConversation,
   RemoteCallLimits,
   VoiceConfig,
   WidgetConfig,
@@ -68,6 +78,7 @@ export type {
   ConversationPage,
   ConversationStore,
   ConversationStoreCheck,
+  ImportedConversation,
   PositionedItem,
   StoredCitation,
   StoredItem,
@@ -98,6 +109,16 @@ export type {
   SyncReport,
 } from './knowledge/port';
 export type { CounterHit, RateLimitStore } from './limits/store';
+export type { ModelProvider } from './model/model-provider';
+export { modelProvider } from './model/model-provider';
+export type {
+  AdapterDiagnoseRequest,
+  ModelAdapter,
+  ModelCall,
+  ModelCapabilities,
+  ModelEvent,
+  ModelFailure,
+} from './model/port';
 export type { OpenAIEmbedderOptions } from './openai/embedder';
 export { openaiEmbedder } from './openai/embedder';
 export type { ErrorCode } from './protocol/events';
@@ -117,6 +138,7 @@ export { turnstile } from './security/turnstile';
 export type { PresetName, ThemeTokens, ThemeVariants } from './theme/presets';
 export type { ColorScheme, ThemeDefinition } from './theme/theme';
 export { defineTheme } from './theme/theme';
+export type { MessageTimes } from './times/options';
 export type {
   LoadedTool,
   Tool,

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
+import { memoryAdminStore } from '../admin/memory';
 import { defineBot } from '../bot/define-bot';
 import { memoryConversations } from '../conversations/memory';
 import { withHistory } from '../conversations/provider-history';
@@ -12,7 +13,8 @@ import type { ProtocolEvent } from '../protocol/events';
 import { decodeEvent, SseParser } from '../protocol/sse';
 import { memoryTurnLog } from '../resume/memory-turn-log';
 import { TROUBLESHOOTING } from '../server/explain';
-import type { ChatErrorReport } from './create-chat-handler';
+import { resolveTimes } from '../times/options';
+import type { ChatErrorReport, ChatHandlerAdminConsoleOptions } from './create-chat-handler';
 import { createChatHandler } from './create-chat-handler';
 
 const mocks = vi.hoisted(() => ({
@@ -822,5 +824,144 @@ describe('the provider option (ADR-0042)', () => {
     expect(() =>
       createChatHandler({ bots: [orBot], conversations, provider: 'openrouter' as never }),
     ).toThrow(/openRouter\(\)/);
+  });
+});
+
+describe('admin.console.live (ADR-0055)', () => {
+  const liveBot = defineBot({
+    id: 'support',
+    model: 'test-model',
+    instructions: 'Be brief.',
+    handoff: { live: true },
+  });
+
+  it('is checked when the route loads, naming the option', () => {
+    const conversations = memoryConversations();
+    const load = (live: unknown) => () =>
+      createChatHandler({
+        bots: [liveBot],
+        conversations,
+        admin: { store: memoryAdminStore(), console: { live: live as boolean } },
+      });
+    const refused: [unknown, string][] = [
+      [{ role: 'viewer' }, 'admin.console.live.role'],
+      [{ notify: 'email' }, 'admin.console.live.notify'],
+      [{ url: 'http://console.example.com/admin' }, 'admin.console.live.url'],
+      [{ offer: 'sometimes' }, 'admin.console.live.offer'],
+      [{ checkSeconds: 2 }, 'admin.console.live.checkSeconds'],
+      [{ sessionHours: 25 }, 'admin.console.live.sessionHours'],
+      [{ onAction: 1 }, 'admin.console.live.onAction'],
+      [{ checkSecond: 5 }, 'admin.console.live.checkSecond'],
+    ];
+    for (const [value, option] of refused) {
+      expect(load(value), option).toThrow(TypeError);
+      expect(load(value), option).toThrow(option);
+    }
+    expect(load(true)).not.toThrow();
+    expect(
+      load({ url: 'https://console.example.com/admin', checkSeconds: 3, sessionHours: false }),
+    ).not.toThrow();
+  });
+
+  it('needs admin.store, with the list of live chats', () => {
+    const conversations = memoryConversations();
+    expect(() =>
+      createChatHandler({ bots: [liveBot], conversations, admin: { console: { live: true } } }),
+    ).toThrow(/admin\.console\.live needs admin\.store/);
+    expect(() =>
+      createChatHandler({
+        bots: [liveBot],
+        conversations,
+        admin: {
+          store: { ...memoryAdminStore(), liveChats: undefined },
+          console: { live: true },
+        },
+      }),
+    ).toThrow(/liveChats/);
+  });
+
+  it('starts a live bot without a liveChannel only with the option', () => {
+    const conversations = memoryConversations();
+    expect(() => createChatHandler({ bots: [liveBot], conversations })).toThrow(
+      /liveChannel[\s\S]*admin\.console\.live/,
+    );
+    expect(() =>
+      createChatHandler({
+        bots: [liveBot],
+        conversations,
+        admin: { store: memoryAdminStore(), console: { live: true } },
+      }),
+    ).not.toThrow();
+    expect(warnLog).not.toHaveBeenCalled();
+  });
+});
+
+describe('admin.console.times (ADR-0058)', () => {
+  const timesBot = defineBot({ id: 'support', model: 'test-model', instructions: 'Be brief.' });
+
+  it('is checked when the route loads, naming the option and the key', () => {
+    const conversations = memoryConversations();
+    const load = (times: unknown) => () =>
+      createChatHandler({
+        bots: [timesBot],
+        conversations,
+        admin: { console: { times: times as boolean } },
+      });
+    const refused: [unknown, string][] = [
+      [{ format: 'short' }, 'admin.console.times.format is not an option'],
+      [null, 'admin.console.times must be'],
+      [{ groupMinutes: 0 }, 'admin.console.times.groupMinutes'],
+      [{ groupMinutes: 61 }, 'admin.console.times.groupMinutes'],
+      [{ groupMinutes: 2.5 }, 'admin.console.times.groupMinutes'],
+      [{ show: 'some' }, 'admin.console.times.show'],
+      [{ messages: 'every' }, 'admin.console.times.messages'],
+      [{ clock: '36h' }, 'admin.console.times.clock'],
+      [{ days: 'yes' }, 'admin.console.times.days'],
+      [{ days: null }, 'admin.console.times.days'],
+    ];
+    for (const [value, message] of refused) {
+      expect(load(value), message).toThrow(TypeError);
+      expect(load(value), message).toThrow(message);
+    }
+    for (const value of [
+      undefined,
+      true,
+      false,
+      'live',
+      'all',
+      { groupMinutes: 1 },
+      { groupMinutes: 60 },
+      { show: true, messages: 'hover', days: false, clock: '24h' },
+    ]) {
+      expect(load(value), JSON.stringify(value)).not.toThrow();
+    }
+  });
+
+  it('reaches the page with the sign-in answer, every key resolved', async () => {
+    const secret = 'YWRtaW4tc2VjcmV0LWZvci1jcmVhdGUtY2hhdC1oYW5kbGVy';
+    vi.stubEnv('ADMIN_SECRET', secret);
+    const answered = async (console: ChatHandlerAdminConsoleOptions): Promise<unknown> => {
+      const handlers = createChatHandler({
+        bots: [timesBot],
+        conversations: memoryConversations(),
+        admin: { console },
+      });
+      const headers = { 'content-type': 'application/json', origin: APP, host: 'app.example.com' };
+      const response = await handlers.POST(
+        new Request(`${BASE}/admin/api/session`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ secret }),
+        }),
+      );
+      return ((await response.json()) as { times?: unknown }).times;
+    };
+    expect(await answered({})).toEqual(resolveTimes(undefined, 'admin.console.times', 'all'));
+    for (const times of [
+      false,
+      { show: 'live', messages: 'hover', days: false, clock: '24h', groupMinutes: 9 },
+    ] as const) {
+      expect(await answered({ times })).toEqual(resolveTimes(times, 'admin.console.times', 'all'));
+    }
   });
 });

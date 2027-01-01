@@ -49,15 +49,19 @@ export function compactionStopNote(inputTokens: number, compactAt: number): Stor
   return { id: newItemId(), type: 'native', provider: ASKDARE, data };
 }
 
+/** Whether an item is a note that stopped compaction. */
+export function isCompactionStopNote(item: StoredItem): boolean {
+  return (
+    item.type === 'native' &&
+    item.provider === ASKDARE &&
+    typeof item.data === 'object' &&
+    item.data !== null &&
+    'compaction' in item.data &&
+    item.data.compaction === 'stopped'
+  );
+}
+
 /** Whether the items hold a note that stopped compaction. */
 export function compactionStopped(items: readonly StoredItem[]): boolean {
-  return items.some(
-    (item) =>
-      item.type === 'native' &&
-      item.provider === ASKDARE &&
-      typeof item.data === 'object' &&
-      item.data !== null &&
-      'compaction' in item.data &&
-      item.data.compaction === 'stopped',
-  );
+  return items.some(isCompactionStopNote);
 }

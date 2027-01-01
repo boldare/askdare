@@ -1,0 +1,381 @@
+[
+ {
+  "type": "message_start",
+  "message": {
+   "model": "claude-haiku-5-5",
+   "id": "msg_redacted",
+   "type": "message",
+   "role": "assistant",
+   "content": [],
+   "container": null,
+   "stop_reason": null,
+   "stop_sequence": null,
+   "stop_details": null,
+   "usage": {
+    "input_tokens": 4,
+    "cache_creation_input_tokens": 828,
+    "cache_read_input_tokens": 0,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 828,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "output_tokens": 4,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+   },
+   "input_transformations": [],
+   "diagnostics": null
+  }
+ },
+ {
+  "type": "content_block_start",
+  "index": 0,
+  "content_block": {
+   "type": "thinking",
+   "thinking": "",
+   "signature": "<redacted>"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "thinking_delta",
+   "thinking": ""
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 0,
+  "delta": {
+   "type": "signature_delta",
+   "signature": "<redacted>"
+  }
+ },
+ {
+  "type": "content_block_stop",
+  "index": 0
+ },
+ {
+  "type": "content_block_start",
+  "index": 1,
+  "content_block": {
+   "type": "text",
+   "text": ""
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "The square is"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " a solid, med"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "ium-bright bl"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "ue.\n\n**"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "Puzzle answ"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "er: 4,"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "265.28 E"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "UR per year, all"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " together.**\n\n- **"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "Team of 7:"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "** pays for 9"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " seats (7 "
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "+ 2 extra"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": ") = 9 ×"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " 12 = 108"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " EUR/month"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "\n- **Team of"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " 9:** 9"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " × 12 ="
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " 108 EUR"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "/month\n- **"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "Team of 14:**"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " 14 × 12"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " = 168 EU"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "R, less 17% ("
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "28.56 "
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "EUR) ="
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " 139.44 "
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "EUR/month"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "\n\nThat totals "
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "355.44 E"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "UR per month,"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " or 4,265"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": ".28 EU"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": "R per year (×"
+  }
+ },
+ {
+  "type": "content_block_delta",
+  "index": 1,
+  "delta": {
+   "type": "text_delta",
+   "text": " 12)."
+  }
+ },
+ {
+  "type": "content_block_stop",
+  "index": 1
+ },
+ {
+  "type": "message_delta",
+  "delta": {
+   "stop_reason": "end_turn",
+   "stop_sequence": null,
+   "stop_details": null,
+   "container": null
+  },
+  "usage": {
+   "input_tokens": 4,
+   "cache_creation_input_tokens": 828,
+   "cache_read_input_tokens": 0,
+   "output_tokens": 591,
+   "output_tokens_details": {
+    "thinking_tokens": 394
+   }
+  }
+ },
+ {
+  "type": "message_stop"
+ }
+]

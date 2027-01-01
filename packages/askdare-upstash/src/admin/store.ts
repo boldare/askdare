@@ -5,6 +5,10 @@ import type {
   AdminDayRow,
   AdminDays,
   AdminHandoffState,
+  AdminLiveChat,
+  AdminLiveChats,
+  AdminLiveSettings,
+  AdminLiveSettingsRecord,
   AdminPage,
   AdminRange,
   AdminRecordKey,
@@ -23,6 +27,13 @@ import {
   DAYS_SCRIPT,
   DELETE_SCRIPT,
   LIST_SCRIPT,
+  LIVE_ATTEND_SCRIPT,
+  LIVE_DESK_SCRIPT,
+  LIVE_LIST_SCRIPT,
+  LIVE_PUT_SCRIPT,
+  LIVE_REMOVE_SCRIPT,
+  LIVE_SETTINGS_GET_SCRIPT,
+  LIVE_SETTINGS_PUT_SCRIPT,
   OLDEST_SCRIPT,
   RATING_SCRIPT,
   SWEEP_SCRIPT,
@@ -111,6 +122,77 @@ function checkAt(at: number): string {
 /** Key names hold this hash, never the conversation ID. */
 const hashOf = (conversationId: string): string =>
   createHash('sha1').update(conversationId).digest('hex');
+/** A removed chat's mark: the SHA-1 of the ID and the target, never either in clear. */
+const chatMarkOf = (conversationId: string, target: string): string =>
+  createHash('sha1')
+    .update(JSON.stringify([conversationId, target]))
+    .digest('hex');
+
+const LIVE_STATES: ReadonlySet<string> = new Set(['waiting', 'live', 'missed']);
+/** The latest time a script turns back into text exactly: Lua prints a larger one as a float. */
+const MAX_SCRIPT_TIME = 9_999_999_999_999;
+
+function checkLiveChat(chat: AdminLiveChat): void {
+  if (!LIVE_STATES.has(chat.state))
+    throw invalid('A live chat state must be waiting, live or missed.');
+  checkAt(chat.openedAt);
+  checkAt(chat.activityAt);
+  for (const value of [chat.bot, chat.conversationId, chat.target]) {
+    if (typeof value !== 'string' || value === '') {
+      throw invalid('A live chat needs a bot, a conversation ID and a target.');
+    }
+  }
+}
+
+/** The most bots one read of live chat settings may ask for. */
+const MAX_SETTINGS_BOTS = 100;
+
+const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> => {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+function checkLiveSettingsPut(bot: string, value: unknown, expectedVersion: number): void {
+  if (typeof bot !== 'string' || bot === '') throw invalid('Live chat settings need a bot.');
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+    throw invalid('An expected version must be a whole number from 0.');
+  }
+  if (!isPlain(value)) throw invalid('Live chat settings must be an object of fields.');
+  for (const entry of Object.values(value)) {
+    const at = isPlain(entry) ? entry['at'] : undefined;
+    if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0) {
+      throw invalid('Each live chat setting needs a time in whole epoch milliseconds.');
+    }
+  }
+}
+
+/** A bot's live chat settings as `LIVE_SETTINGS_PUT_SCRIPT` stores them (see scripts.ts). */
+function liveSettingsOf(bot: string, value: string): AdminLiveSettingsRecord {
+  const at = value.indexOf(SEP);
+  if (at < 1) throw new Error('[askdare-upstash] Unexpected live chat settings in Redis.');
+  return {
+    bot,
+    version: Number(value.slice(0, at)),
+    fields: JSON.parse(value.slice(at + 1)) as AdminLiveSettingsRecord['fields'],
+  };
+}
+
+/** A live chat as `LIVE_PUT_SCRIPT` stores it (see scripts.ts). */
+function liveChatOf(value: string): AdminLiveChat {
+  const [state = '', openedAt, activityAt, bk = '', target = '', by = '', id = ''] =
+    value.split(SEP);
+  return {
+    bot: decodeURIComponent(bk),
+    conversationId: decodeURIComponent(id),
+    target: decodeURIComponent(target),
+    // Written by this store from a checked chat.
+    state: state as AdminLiveChat['state'],
+    openedAt: Number(openedAt),
+    activityAt: Number(activityAt),
+    ...(by === '' ? {} : { by: decodeURIComponent(by.slice(1)) }),
+  };
+}
 const botKey = (bot: string): string => encodeURIComponent(bot);
 /**
  * A record's prompt version (ADR-0039). Core always sets it; one without, as a caller written
@@ -198,6 +280,67 @@ const costOf = ({ costUsd }: AdminTurnRecord): number | undefined =>
   typeof costUsd === 'number' && costUsd >= 0 && costUsd <= MAX_COST ? costUsd : undefined;
 const by = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+type Usage = AdminTurnRecord['usage'];
+type UsageSplit = NonNullable<AdminTurnRecord['usageByModel']>;
+
+const USAGE_FIELDS = [
+  'inputTokens',
+  'cachedInputTokens',
+  'cacheWriteTokens',
+  'outputTokens',
+  'reasoningTokens',
+] as const;
+
+/** A usage as a daily row's fields. */
+const usageCounters = (usage: Usage): [string, number][] => [
+  ['i', usage.inputTokens],
+  ['ci', usage.cachedInputTokens],
+  ['cw', usage.cacheWriteTokens],
+  ['o', usage.outputTokens],
+  ['r', usage.reasoningTokens],
+];
+
+/**
+ * The turn's usage per model, when it is a split a store may use: 2 to 8 parts, each with a model
+ * name of 1 to 200 characters and whole counts, that sum to `usage` field by field. Otherwise
+ * undefined, and all of `usage` counts under `model`.
+ */
+function splitOf({ usage, usageByModel }: AdminTurnRecord): UsageSplit | undefined {
+  if (!Array.isArray(usageByModel) || usageByModel.length < 2 || usageByModel.length > 8) {
+    return undefined;
+  }
+  const parts: UsageSplit = usageByModel;
+  const named = parts.every(
+    (part) =>
+      typeof part?.model === 'string' &&
+      part.model.length >= 1 &&
+      part.model.length <= 200 &&
+      USAGE_FIELDS.every((field) => {
+        const value: unknown = part.usage?.[field];
+        return Number.isSafeInteger(value) && Number(value) >= 0;
+      }),
+  );
+  // Before the sums: a part that isn't one has no counts to read.
+  if (!named) return undefined;
+  const sums = USAGE_FIELDS.every(
+    (field) => parts.reduce((sum, part) => sum + part.usage[field], 0) === usage[field],
+  );
+  return sums ? parts : undefined;
+}
+
+/** `model`'s part of a split: zeros when no part names it. */
+function partOf(split: UsageSplit, model: string): Usage {
+  const sum = (field: (typeof USAGE_FIELDS)[number]): number =>
+    split.reduce((total, part) => total + (part.model === model ? part.usage[field] : 0), 0);
+  return {
+    inputTokens: sum('inputTokens'),
+    cachedInputTokens: sum('cachedInputTokens'),
+    cacheWriteTokens: sum('cacheWriteTokens'),
+    outputTokens: sum('outputTokens'),
+    reasoningTokens: sum('reasoningTokens'),
+  };
+}
+
 /**
  * Admin records in Upstash Redis (ADR-0032), for sites with no SQL database. Every query is answered
  * from aggregates, sorted sets and summaries kept at write time, each write and read is one atomic
@@ -207,10 +350,11 @@ const by = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  * createChatHandler({ bots, admin: { store: upstashAdminStore(), retentionDays: 30 } });
  * ```
  *
- * Retention: `sweep()` (core's, on a schedule) deletes records older than `admin.retentionDays` and
- * daily rows older than 400 days. As a backstop, a conversation's keys also expire
- * `admin.retentionDays` after its latest record (core passes it with every write), and daily rows
- * 400 days after their day.
+ * Retention: `sweep()` (core's, on a schedule) deletes records older than `admin.retentionDays`,
+ * live chats without activity since then, and daily rows older than 400 days. As a backstop, a
+ * conversation's keys also expire `admin.retentionDays` after its latest record (core passes it
+ * with every write), the list of live chats no earlier than that after its latest activity, and
+ * daily rows 400 days after their day.
  */
 export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): AdminStore {
   const prefix = `${options.prefix ?? 'askdare:'}admin:`;
@@ -276,8 +420,103 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       : { items };
   };
 
+  // One hash read whole by `list`, `desk` and the missed trim: at most 200 open chats per bot,
+  // which core checks before one opens, and 200 missed ones.
+  const liveChats: AdminLiveChats = {
+    async put(chat, options) {
+      checkLiveChat(chat);
+      await run(
+        LIVE_PUT_SCRIPT,
+        [
+          hashOf(chat.conversationId),
+          chatMarkOf(chat.conversationId, chat.target),
+          chat.state,
+          chat.openedAt,
+          chat.activityAt,
+          botKey(chat.bot),
+          encodeURIComponent(chat.target),
+          chat.by === undefined ? '' : `=${encodeURIComponent(chat.by)}`,
+          encodeURIComponent(chat.conversationId),
+        ],
+        options?.signal,
+        ttlOf(options),
+      );
+    },
+
+    async remove(conversationId, target, signal) {
+      await run(
+        LIVE_REMOVE_SCRIPT,
+        [hashOf(conversationId), chatMarkOf(conversationId, target), encodeURIComponent(target)],
+        signal,
+      );
+    },
+
+    async list(query, signal) {
+      const limit = checkLimit(query.limit);
+      if (query.bots?.length === 0) {
+        signal?.throwIfAborted();
+        return [];
+      }
+      const bots = (query.bots ?? []).map(botKey);
+      const reply = await run<unknown[]>(LIVE_LIST_SCRIPT, [limit, ...bots], signal);
+      return reply.map((value) => liveChatOf(text(value)));
+    },
+
+    async attend(who, bots, until, signal) {
+      if (!Number.isFinite(until)) throw invalid('An attend must end at a finite time.');
+      await run(
+        LIVE_ATTEND_SCRIPT,
+        [
+          who,
+          String(Math.min(Math.ceil(until), MAX_SCRIPT_TIME)),
+          bots === undefined ? '' : `=${bots.map(botKey).join(',')}`,
+        ],
+        signal,
+      );
+    },
+
+    async desk(bot, signal) {
+      const [attended, open] = await run<unknown[]>(LIVE_DESK_SCRIPT, [botKey(bot)], signal);
+      return { attended: num(attended) === 1, open: num(open) };
+    },
+  };
+
+  // One hash, `<p>live:settings`, with no expiry: configuration, which delete and sweep leave.
+  const liveSettings: AdminLiveSettings = {
+    async get(bots, signal) {
+      if (!Array.isArray(bots) || bots.length > MAX_SETTINGS_BOTS) {
+        throw invalid(`A read of live chat settings asks for at most ${MAX_SETTINGS_BOTS} bots.`);
+      }
+      const unique = [...new Set(bots)];
+      if (unique.length === 0) {
+        signal?.throwIfAborted();
+        return [];
+      }
+      const reply = await run<unknown>(LIVE_SETTINGS_GET_SCRIPT, unique.map(botKey), signal);
+      const values = Array.isArray(reply) ? reply : [];
+      return unique.flatMap((bot, i) => {
+        const value: unknown = values[i];
+        return typeof value === 'string' ? [liveSettingsOf(bot, text(value))] : [];
+      });
+    },
+
+    async put(bot, value, expectedVersion, signal) {
+      checkLiveSettingsPut(bot, value, expectedVersion);
+      const reply = await run<unknown>(
+        LIVE_SETTINGS_PUT_SCRIPT,
+        [botKey(bot), expectedVersion, JSON.stringify(value)],
+        signal,
+      );
+      const [written, stored] = Array.isArray(reply) ? reply : [];
+      const record = typeof stored === 'string' ? liveSettingsOf(bot, text(stored)) : undefined;
+      return num(written) === 1 && record ? { written: true, record } : { written: false, record };
+    },
+  };
+
   return {
     name: 'upstash',
+    liveChats,
+    liveSettings,
 
     async recordTurn(record, options) {
       const at = checkAt(record.at);
@@ -286,17 +525,16 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       const row = turnRow(record.source, record.bot, record.model, version);
       const u = record.usage;
       const costUsd = costOf(record);
+      const split = splitOf(record);
       const counters: [string, number][] = [
         ['turns', 1],
         ['failed', record.outcome === 'failed' ? 1 : 0],
         ['unanswered', record.unanswered ? 1 : 0],
-        ['i', u.inputTokens],
-        ['ci', u.cachedInputTokens],
-        ['cw', u.cacheWriteTokens],
-        ['o', u.outputTokens],
-        ['r', u.reasoningTokens],
+        ...usageCounters(split ? partOf(split, record.model) : u),
         // Web searches (0.9); a day's field without it, written before, reads as 0.
         ['ws', record.webSearchCalls ?? 0],
+        // Turns that moved to a fallback model (0.10), the same way.
+        ['fb', record.fallback === true ? 1 : 0],
         // Turns whose whole cost is in `cn`: it was reported in full, or there was none.
         [
           'ct',
@@ -311,6 +549,15 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
       for (const [metric, value] of counters) {
         const count = whole(value);
         if (count !== 0) increments.push(`${row}${SEP}${metric}`, count);
+      }
+      // The other models' parts: tokens in their own rows, with no turn.
+      for (const part of split ?? []) {
+        if (part.model === record.model) continue;
+        const other = turnRow(record.source, record.bot, part.model, version);
+        for (const [metric, value] of usageCounters(part.usage)) {
+          const count = whole(value);
+          if (count !== 0) increments.push(`${other}${SEP}${metric}`, count);
+        }
       }
       // Also when it is 0: the field's presence says that a turn reported a charge.
       if (costUsd !== undefined) {
@@ -436,6 +683,7 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
                 unanswered: 0,
                 usage: zeroUsage(),
                 webSearchCalls: 0,
+                fallbackTurns: 0,
               };
               turns.set(id, row);
             }
@@ -443,6 +691,8 @@ export function upstashAdminStore(options: UpstashAdminStoreOptions = {}): Admin
               row[metric] += value;
             } else if (metric === 'ws') {
               row.webSearchCalls = (row.webSearchCalls ?? 0) + value;
+            } else if (metric === 'fb') {
+              row.fallbackTurns = (row.fallbackTurns ?? 0) + value;
             } else if (metric === 'cn' || metric === 'ct' || metric === 'cp') {
               const cost = costs.get(id) ?? { nano: undefined, covered: 0, partial: 0 };
               if (metric === 'cn') cost.nano = (cost.nano ?? 0) + value;

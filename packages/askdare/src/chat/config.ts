@@ -1,5 +1,6 @@
 import type { ChatForm } from '../protocol/forms';
 import type { PresetName, ThemeVariants } from '../theme/presets';
+import type { ResolvedTimes } from '../times/options';
 
 /** What a visitor may attach, as the bot allows it. */
 export interface ChatAttachments {
@@ -28,6 +29,11 @@ export interface ChatWidget {
   readonly colorScheme: 'auto' | 'light' | 'dark';
   /** Every text in the visitor's language, overrides applied; plural keys included. */
   readonly texts: Readonly<Record<string, string>>;
+  /**
+   * Where and how the chat shows when messages were written (ADR-0058): the bot's `widget.times`
+   * with every option set. Absent means the defaults, with times on a live chat's messages only.
+   */
+  readonly times?: ResolvedTimes | undefined;
 }
 
 /** Stylesheets of a chat inside a page, served by the chat route (ADR-0011). */
@@ -80,6 +86,20 @@ export interface ChatConfig {
    * has no handoff or turns its button off.
    */
   readonly handoff?: true;
+  /**
+   * Present when the bot has `handoff.unavailable` and shows the button or turns `afterMissed` on
+   * (ADR-0056). With `hidesButton`, the button shows only once an answer or the history says a
+   * person is offered. With `afterMissed`, the chat reads the latest history page once after a
+   * live chat nobody joined, for the bot's offer. It never says whether anyone is available.
+   */
+  readonly handoffUnavailable?: { readonly hidesButton: boolean; readonly afterMissed?: true };
+  /**
+   * Present for a bot whose conversations a person from the team may join though nobody asked
+   * (`handoff.live.join`, ADR-0055 decision 8). With `checkSeconds`, the chat looks for a person who
+   * joined that often while it is visible, for 10 minutes after the last message. Without it, the
+   * chat learns of them with the visitor's next message or a reload.
+   */
+  readonly liveJoin?: { readonly checkSeconds?: number };
   /**
    * Every look of a bot with several, `default` included, by name (ADR-0041). Absent for a bot
    * with one look.

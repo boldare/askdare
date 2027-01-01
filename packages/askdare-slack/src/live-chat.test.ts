@@ -1,4 +1,4 @@
-import { defineBot, memoryConversations } from '@boldare/askdare';
+import { defineBot, defineForm, memoryConversations } from '@boldare/askdare';
 import { createChatHandler } from '@boldare/askdare/next';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
@@ -13,6 +13,7 @@ import {
   signedRequest,
 } from './fake-slack';
 import { INSTRUCTIONS } from './report-text';
+import { slackAvailability } from './slack-availability';
 import { CLOSING, slackLiveChannel } from './slack-live-channel';
 
 // The adapter on h1's live chat path, through `createChatHandler` and nothing private: the button
@@ -134,7 +135,7 @@ interface LiveAnswer {
   readonly messages: readonly { readonly text: string; readonly author?: string }[];
 }
 
-function setup(names = false, avatars = false) {
+function setup(names = false, avatars = false, whole?: boolean) {
   const errors: string[] = [];
   const { POST } = createChatHandler({
     bots: [
@@ -142,7 +143,10 @@ function setup(names = false, avatars = false) {
         id: 'support',
         model: 'test-model',
         instructions: 'Help.',
-        handoff: { live: { names } },
+        handoff:
+          whole === undefined
+            ? { live: { names } }
+            : { content: 'transcript', live: { names, wholeConversation: whole } },
       }),
     ],
     conversations: memoryConversations(),
@@ -174,7 +178,9 @@ function setup(names = false, avatars = false) {
     const read = async (): Promise<LiveAnswer> => (await (await live()).json()) as LiveAnswer;
     const askForPerson = async (): Promise<unknown> =>
       (await handle(post('/handoff', { botId: 'support', resumeToken }, auth))).json();
-    return { live, read, askForPerson };
+    const say = async (text: string): Promise<string> =>
+      (await handle(post('/messages', { botId: 'support', text, resumeToken }, auth))).text();
+    return { live, read, askForPerson, say };
   }
 
   return { handle, visitor, errors };
@@ -317,6 +323,59 @@ describe('slackLiveChannel on the live chat path', () => {
     });
   });
 
+  describe('with handoff.live.wholeConversation', () => {
+    const OLD_TEXT = 'old-private-words-91';
+    /** Four long messages: the request keeps the newest, and the rest takes one earlier post. */
+    async function longChat(whole: boolean) {
+      const { visitor, errors } = setup(false, false, whole);
+      const chat = await visitor();
+      for (const n of [1, 2, 3, 4]) {
+        const words = 'words '.repeat(230);
+        await chat.say(`${n === 1 ? `${OLD_TEXT} <!channel> ` : ''}Long message ${n}: ${words}`);
+      }
+      expect(await chat.askForPerson()).toEqual({ state: 'waiting' });
+      return { chat, errors };
+    }
+
+    it('posts the earlier messages in the request thread after the instructions', async () => {
+      const { errors } = await longChat(true);
+      const ts = slack.messages[0]?.ts ?? '';
+      await vi.waitFor(() => expect(slack.callsOf('chat.postMessage')).toHaveLength(3), {
+        timeout: 5_000,
+      });
+      const [request, instructions, earlier] = slack.callsOf('chat.postMessage');
+      expect(String(request?.params['text'])).toContain('Long message 4');
+      expect(String(request?.params['text'])).not.toContain(OLD_TEXT);
+      expect(instructions?.params).toMatchObject({ thread_ts: ts, text: INSTRUCTIONS });
+      expect(earlier?.params).toMatchObject({ thread_ts: ts, parse: 'none', mrkdwn: false });
+      const text = String(earlier?.params['text']);
+      expect(text.startsWith('Earlier in this conversation (1 of 1):\n\nVisitor:\n&gt; Hi\n')).toBe(
+        true,
+      );
+      expect(text).toContain(`&gt; ${OLD_TEXT} &lt;!channel&gt; Long message 1`);
+      // Nothing posted twice: the thread stops where the request starts.
+      const requestText = String(request?.params['text']);
+      for (const n of [1, 2, 3, 4]) {
+        const where = [text, requestText].filter((each) => each.includes(`Long message ${n}:`));
+        expect(where, `message ${n}`).toHaveLength(1);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(slack.callsOf('chat.postMessage')).toHaveLength(3);
+      for (const line of [...logged, ...errors]) expect(line).not.toContain(OLD_TEXT);
+      expect(errors).toEqual([]);
+    });
+
+    it('posts exactly the request and the instructions without it, as before', async () => {
+      await longChat(false);
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      expect(slack.callsOf('chat.postMessage').map((call) => call.params['thread_ts'])).toEqual([
+        undefined,
+        slack.messages[0]?.ts,
+      ]);
+      expect(slack.callsOf('chat.postMessage')[1]?.params['text']).toBe(INSTRUCTIONS);
+    });
+  });
+
   it("refuses an inbound request that isn't Slack's with a bare 401", async () => {
     const { handle } = setup();
     const unsigned = new Request(INBOUND, { method: 'POST', body: '{}' });
@@ -326,5 +385,108 @@ describe('slackLiveChannel on the live chat path', () => {
     const challenge = { type: 'url_verification', challenge: 'abc123', token: 'x' };
     const verified = await handle(signedRequest(INBOUND, challenge));
     expect(await verified.text()).toBe('abc123');
+  });
+});
+
+describe('slackAvailability as handoff.available', () => {
+  const PERSON = 'U0PERSON01';
+  const contact = defineForm({
+    name: 'contact',
+    model: false,
+    title: { en: 'Contact', pl: 'Kontakt' },
+    fields: [
+      { name: 'email', type: 'email', label: 'Email', required: true },
+      { name: 'message', type: 'textarea', label: 'Message' },
+    ],
+  });
+
+  /** A handler for one bot, whose availability is asked of the fake Slack. */
+  function availabilitySetup(kind: 'live' | 'form' | 'one-way') {
+    const sent: unknown[] = [];
+    const available = slackAvailability({ token: BOT_TOKEN, people: [PERSON] });
+    const { POST } = createChatHandler({
+      bots: [
+        defineBot({
+          id: 'support',
+          model: 'test-model',
+          instructions: 'Help.',
+          ...(kind === 'form' ? { forms: [contact] } : {}),
+          handoff: {
+            available,
+            ...(kind === 'one-way' ? {} : { live: true }),
+            ...(kind === 'form' ? { form: 'contact' } : {}),
+          },
+        }),
+      ],
+      conversations: memoryConversations(),
+      ...(kind === 'one-way'
+        ? {
+            onHandoff: (report: unknown) => {
+              sent.push(report);
+            },
+          }
+        : {
+            liveChannel: slackLiveChannel({
+              token: BOT_TOKEN,
+              signingSecret: SIGNING_SECRET,
+              channel: CHANNEL,
+            }),
+          }),
+      onLead: () => undefined,
+      onError: () => undefined,
+    });
+    const handle = (request: Request): Promise<Response> => POST(request);
+
+    async function askForPerson(): Promise<unknown> {
+      const session = (await (await handle(post('/session', { botId: 'support' }))).json()) as {
+        accessToken: string;
+      };
+      const auth = { authorization: `Bearer ${session.accessToken}` };
+      const stream = await (
+        await handle(post('/messages', { botId: 'support', text: 'Hi' }, auth))
+      ).text();
+      const resumeToken = /"resumeToken":"([^"]+)"/.exec(stream)?.[1];
+      if (!resumeToken) throw new Error('no conversation');
+      return (await handle(post('/handoff', { botId: 'support', resumeToken }, auth))).json();
+    }
+
+    return { askForPerson, sent };
+  }
+
+  it('says unavailable to a live bot while the person is away, and posts nothing', async () => {
+    slack.presence.set(PERSON, 'away');
+    const { askForPerson } = availabilitySetup('live');
+    expect(await askForPerson()).toEqual({ state: 'unavailable' });
+    expect(slack.callsOf('users.getPresence')).toHaveLength(1);
+    expect(slack.callsOf('chat.postMessage')).toEqual([]);
+  });
+
+  it('opens the live chat while the person is active', async () => {
+    slack.presence.set(PERSON, 'active');
+    const { askForPerson } = availabilitySetup('live');
+    expect(await askForPerson()).toEqual({ state: 'waiting' });
+    expect(slack.callsOf('chat.postMessage').length).toBeGreaterThan(0);
+  });
+
+  it('offers the form as a message to leave while the person is away', async () => {
+    slack.presence.set(PERSON, 'away');
+    const { askForPerson } = availabilitySetup('form');
+    expect(await askForPerson()).toMatchObject({
+      state: 'requested',
+      form: { name: 'contact', purpose: 'message' },
+    });
+    expect(slack.callsOf('chat.postMessage')).toEqual([]);
+  });
+
+  it('says unavailable to a one-way bot while the person is away, and sends while active', async () => {
+    slack.presence.set(PERSON, 'away');
+    const away = availabilitySetup('one-way');
+    expect(await away.askForPerson()).toEqual({ state: 'unavailable' });
+    expect(away.sent).toEqual([]);
+
+    slack.presence.set(PERSON, 'active');
+    const active = availabilitySetup('one-way');
+    expect(await active.askForPerson()).toEqual({ state: 'sent' });
+    expect(active.sent).toHaveLength(1);
   });
 });

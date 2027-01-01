@@ -9,7 +9,11 @@ export const HANDOFF_REASONS: readonly ChatHandoffReport['reason'][] = [
   'sales',
 ];
 
-/** How long `onHandoff` has, in milliseconds, before the handoff counts as failed (ADR-0030). */
+/**
+ * How long `onHandoff` has, in milliseconds, before the handoff counts as failed (ADR-0030). As the
+ * notice of a live chat in the admin console, a late one fails it only while nobody takes chats
+ * there (ADR-0055).
+ */
 export const HANDOFF_DEADLINE_MS = 10_000;
 
 /** One visible message of the conversation, in a report with `content: 'transcript'`. */
@@ -62,6 +66,17 @@ export interface ChatHandoffReport {
    * `content: 'transcript'` only.
    */
   readonly transcript?: readonly ChatHandoffMessage[] | undefined;
+  /**
+   * Set when the request is opening a live chat in an app with `admin.console.live` (ADR-0055):
+   * the visitor is waiting now, unless the chat then fails to open. `url` is the page where the
+   * team answers, from that option.
+   */
+  readonly live?: { readonly url?: string | undefined } | undefined;
+  /**
+   * Set only on a message left after a live chat that nobody joined (ADR-0056): the `id` of that
+   * chat's request. The message's own `id` differs.
+   */
+  readonly missedId?: string | undefined;
 }
 
 /** One finding of a handoff transport's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */

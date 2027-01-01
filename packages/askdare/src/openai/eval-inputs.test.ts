@@ -5,9 +5,9 @@ import { fakeEmbedder } from '../knowledge/fake-embedder';
 import { memoryKnowledgeIndex } from '../knowledge/memory-index';
 import { RETRIEVAL_RULE } from '../knowledge/tool';
 import { defineTool } from '../tools/define-tool';
+import { SELF_DISCLOSURE_RULE } from '../turn/instructions';
 import { evalInputs } from './eval-inputs';
 import { createOpenAIGateway } from './gateway';
-import { SELF_DISCLOSURE_RULE } from './guardrails';
 import { responseTools } from './tools';
 
 const BASE: BotDefinition = {

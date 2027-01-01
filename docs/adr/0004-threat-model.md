@@ -2,6 +2,7 @@
 
 - **Status:** Accepted. Detailed in [THREAT_MODEL.md](../../THREAT_MODEL.md) and [the going-public guide](../going-public.md).
 - **Date:** 2026-10-29
+- **Amended by:** [ADR-0053](0053-scope-and-abuse.md) (2026-12-25): new controls for T1, T6, T10 and T26.
 
 ## Context
 

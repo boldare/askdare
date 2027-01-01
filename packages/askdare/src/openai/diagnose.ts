@@ -6,7 +6,7 @@ import {
   HIGH_EFFORT_MIN_OUTPUT_TOKENS,
   type ModelSettings,
 } from '../bot/model-settings';
-import type { DiagnoseRequest } from '../gateway';
+import type { DiagnoseRequest, ServiceDiagnoseRequest } from '../gateway';
 import { knowledgeChecks } from '../knowledge/diagnose';
 import type { DoctorCheck } from '../protocol/doctor';
 import { modelSettingsParams, rejectedSetting } from './model-settings';
@@ -40,6 +40,13 @@ const KEY_REJECTED: DoctorCheck = {
   status: 'fail',
   title: 'OpenAI rejected OPENAI_API_KEY.',
   fix: "Create a key in the bot's OpenAI project and set OPENAI_API_KEY where the app runs.",
+};
+
+/** The same for a key the app gave to `openai()`, which never comes from the environment. */
+const GIVEN_KEY_REJECTED: DoctorCheck = {
+  status: 'fail',
+  title: 'OpenAI rejected the apiKey given to openai().',
+  fix: "Check the key the app passes to openai() for this bot: it must be a key of the bot's OpenAI project.",
 };
 
 /** The common outcomes; `forbidden` names the permission a restricted key needs. */
@@ -220,12 +227,21 @@ export function webSearchCheck(baseURL: string): DoctorCheck | undefined {
 /**
  * Live checks for `askdare doctor`, each the cheapest request that proves a feature works with
  * this key: a 16-token response, a file that is deleted straight away, and one second of silence
- * for dictation. The conversation store checks itself (`checkConversations`).
+ * for dictation. The conversation store checks itself (`checkConversations`). `givenKey`: the
+ * key came from `openai({ apiKey })`, so a rejection doesn't name `OPENAI_API_KEY`.
  */
 export async function diagnoseBot(
   client: OpenAI,
   request: DiagnoseRequest,
+  givenKey = false,
 ): Promise<readonly DoctorCheck[]> {
+  const checks = await liveChecks(client, request);
+  return givenKey
+    ? checks.map((check) => (check === KEY_REJECTED ? GIVEN_KEY_REJECTED : check))
+    : checks;
+}
+
+async function liveChecks(client: OpenAI, request: DiagnoseRequest): Promise<DoctorCheck[]> {
   // Known without a request, so reported even when the key is rejected.
   const regional = request.webSearch === true ? webSearchCheck(client.baseURL) : undefined;
   const model = await checkModel(client, request.model, 'model');
@@ -286,28 +302,7 @@ export async function diagnoseBot(
   }
 
   if (request.transcriptionModel !== undefined) {
-    const voice = await checkModel(client, request.transcriptionModel, 'voice.model');
-    checks.push(voice);
-    if (voice.status !== 'fail') {
-      try {
-        await client.audio.transcriptions.create(
-          {
-            file: await toFile(silentWav(), 'askdare-doctor.wav', { type: 'audio/wav' }),
-            model: request.transcriptionModel,
-          },
-          OPTIONS,
-        );
-        checks.push({ status: 'ok', title: 'The key can transcribe speech.' });
-      } catch (error) {
-        checks.push(
-          failed(
-            'transcribe speech',
-            failureOf(error),
-            'Allow "Model capabilities: Request" for the key.',
-          ),
-        );
-      }
-    }
+    checks.push(...(await transcriptionChecks(client, request.transcriptionModel)));
   }
 
   if (request.attachments) {
@@ -333,6 +328,66 @@ export async function diagnoseBot(
     }
   }
   return checks;
+}
+
+/** The transcription model, then one second of silence, for a bot's own key or a service's. */
+async function transcriptionChecks(client: OpenAI, model: string): Promise<DoctorCheck[]> {
+  const voice = await checkModel(client, model, 'voice.model');
+  if (voice.status === 'fail') return [voice];
+  try {
+    await client.audio.transcriptions.create(
+      {
+        file: await toFile(silentWav(), 'askdare-doctor.wav', { type: 'audio/wav' }),
+        model,
+      },
+      OPTIONS,
+    );
+    return [voice, { status: 'ok', title: 'The key can transcribe speech.' }];
+  } catch (error) {
+    return [
+      voice,
+      failed(
+        'transcribe speech',
+        failureOf(error),
+        'Allow "Model capabilities: Request" for the key.',
+      ),
+    ];
+  }
+}
+
+/** One free request to the moderation endpoint, as `moderation` sends it. */
+async function moderationCheck(client: OpenAI, model: string): Promise<DoctorCheck> {
+  try {
+    await client.moderations.create({ model, input: ['askdare doctor'] }, OPTIONS);
+    return { status: 'ok', title: `The key can moderate text with ${model}.` };
+  } catch (error) {
+    return failed(
+      `moderate text with ${model}`,
+      failureOf(error),
+      'Let the key call the moderation endpoint, /v1/moderations.',
+    );
+  }
+}
+
+/**
+ * Live checks of a key that `services` names (ADR-0047, decision 6): the same transcription
+ * checks as a bot's own key gets, and one moderation request. `givenKey` as in `diagnoseBot`.
+ */
+export async function diagnoseService(
+  client: OpenAI,
+  request: ServiceDiagnoseRequest,
+  givenKey = false,
+): Promise<readonly DoctorCheck[]> {
+  const checks: DoctorCheck[] = [];
+  if (request.transcriptionModel !== undefined) {
+    checks.push(...(await transcriptionChecks(client, request.transcriptionModel)));
+  }
+  if (request.moderationModel !== undefined) {
+    checks.push(await moderationCheck(client, request.moderationModel));
+  }
+  return givenKey
+    ? checks.map((check) => (check === KEY_REJECTED ? GIVEN_KEY_REJECTED : check))
+    : checks;
 }
 
 async function checkVectorStore(client: OpenAI, id: string): Promise<DoctorCheck> {

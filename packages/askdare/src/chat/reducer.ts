@@ -23,6 +23,8 @@ export const fromHistory = (message: HistoryMessage): ChatMessage => ({
   ...message,
   status: 'done',
   handoff: message.handoff?.state,
+  handoffMessage: message.handoff?.message,
+  handoffLink: message.handoff?.link,
 });
 
 /**
@@ -59,15 +61,43 @@ const noticed = (
  * A change from `waiting` or `live` (the states in which the chat reads) is a line in the
  * conversation where it happened: a person joining before their first message, an end after
  * the last one.
+ *
+ * `watching` is for a read while the chat knows of no live chat, for a bot whose conversations a
+ * person may join though nobody asked (ADR-0055, decision 8). Then `live` goes on the latest
+ * answer of the bot the chat knew, as in the history, never on the visitor's own message. The line
+ * for the person joining follows the latest answer or reply. `waiting` goes there with no line, and a chat that is over changes no state.
  */
 export function applyLive(
   messages: readonly ChatMessage[],
   { state, messages: replies }: LiveResponse,
+  options: { readonly watching?: boolean | undefined } = {},
 ): readonly ChatMessage[] {
   const added = replies
     .slice(replies.findLastIndex((reply) => messages.some(({ id }) => id === reply.id)) + 1)
-    .map(fromHistory);
+    // The page's clock for a reply without the store's time, until the history has one (ADR-0058).
+    .map((reply) => ({ ...fromHistory(reply), at: reply.at ?? Date.now() }));
   const all = [...messages, ...added];
+  if (options.watching) {
+    if (state !== 'waiting' && state !== 'live') return all;
+    const latest = messages.findLastIndex((message) => message.role === 'assistant');
+    // Past a person's replies in an earlier chat, unless one carries that chat's state: the newest
+    // state is the one that counts.
+    const answered = messages.findLastIndex(
+      (message) => message.role === 'assistant' && (!message.author || message.handoff),
+    );
+    const target =
+      answered !== -1
+        ? answered
+        : latest !== -1
+          ? latest
+          : all.findLastIndex((message) => message.role === 'assistant');
+    const marked = all.map((message, index) =>
+      index === target ? { ...message, handoff: state } : message,
+    );
+    if (state === 'waiting') return marked;
+    // Where the history puts it: after the answer the person joined under, before the replies.
+    return noticed(marked, latest === -1 ? messages.length - 1 : latest, 'live', added[0]?.name);
+  }
   const known = messages.findLast((message) => message.handoff);
   const answer =
     known ??
@@ -129,6 +159,7 @@ export function applyEvent(
           citations: [],
           attachments: 0,
           status: 'streaming',
+          at: Date.now(),
         },
       ];
     case 'text.delta':
@@ -155,9 +186,18 @@ export function applyEvent(
       });
     }
     case 'handoff': {
-      const next = update(event.messageId, (message) => ({ ...message, handoff: event.state }));
+      const { state, message: words, link } = event;
+      const next = update(event.messageId, (message) => ({
+        ...message,
+        handoff: state,
+        // The site's words come together (ADR-0056). A new handoff starts without them, and a
+        // final state without them keeps those a message form showed.
+        ...(words || link || state === 'requested'
+          ? { handoffMessage: words, handoffLink: link }
+          : {}),
+      }));
       // A live chat opened (ADR-0044): a line after the latest message says so.
-      return event.state === 'waiting' && !liveChat(messages)
+      return state === 'waiting' && !liveChat(messages)
         ? noticed(next, next.length - 1, 'waiting')
         : next;
     }

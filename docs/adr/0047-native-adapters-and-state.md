@@ -1,11 +1,11 @@
 # ADR-0047: Claude directly from Anthropic, a provider and key per bot, and where conversation state lives
 
-- **Status:** Accepted on 2026-12-24 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-24)). Decisions 3 and 4 come from Anthropic's docs, not from a run: the spike in decision 9 confirms or amends them before task 4 is built. What this ADR takes from ADR-0042 is listed below (see [What depends on ADR-0042](#what-depends-on-adr-0042)); its code ships in 0.9.
+- **Status:** Accepted on 2026-12-24 by the maintainer, with every recommendation (see [Settled with the maintainer](#settled-with-the-maintainer-2026-12-24)). Decisions 3, 4 and 9 were amended on 2026-12-25 with the results of the spike (see [Amended after the spike](#amended-after-the-spike-2026-12-25)). What this ADR takes from ADR-0042 is listed below (see [What depends on ADR-0042](#what-depends-on-adr-0042)); its code ships in 0.9.
 - **Date:** 2026-12-24
 - **Extends:** [ADR-0024](0024-conversation-store.md) (native content in stored items), [ADR-0026](0026-provider-path.md) (its conditions for a native adapter) and [ADR-0042](0042-provider-profiles.md), decision 1 (one provider per handler). Their texts stay as they are.
-- **Amends:** ADR-0026, decision 5, in five points: the public port is one model call, not `ModelGateway` (decision 1); a bot's instructions go in `system` even when they change between turns (decision 3); knowledge keeps askdare's own citation markers instead of `search_result` blocks, unless the spike says otherwise; server-side fallback after a refusal is opt-in (both decision 4); and voice and moderation may come from another provider (decision 6).
+- **Amends:** ADR-0026, decision 5, in five points: the public port is one model call, not `ModelGateway` (decision 1); a bot's instructions go in `system` even when they change between turns (decision 3); knowledge keeps askdare's own citation markers instead of `search_result` blocks; server-side fallback after a refusal is opt-in (both decision 4); and voice and moderation may come from another provider (decision 6).
 - **Related:** [ADR-0002](0002-openai-only-no-leaked-types.md), [ADR-0004](0004-threat-model.md), [ADR-0006](0006-support-matrix-and-versioning.md), [ADR-0015](0015-reply-options.md), [ADR-0025](0025-knowledge-index.md), [ADR-0029](0029-compaction-for-item-stores.md), [ADR-0036](0036-model-settings.md), [ADR-0037](0037-file-store.md), [ADR-0039](0039-prompt-versions.md).
-- **Evidence:** spike S6a ([findings](../../spikes/s6-claude/FINDINGS.md), 2026-11-23, on `claude-opus-5-5`), ADR-0042's code, and Anthropic's and helping.io's public pages, read on 2026-12-24 (see [Sources](#sources)). No request was sent to any API for this ADR.
+- **Evidence:** spike S6a ([findings](../../spikes/s6-claude/FINDINGS.md), 2026-11-23, on `claude-opus-5-5`), ADR-0042's code, and Anthropic's and helping.io's public pages, read on 2026-12-24 (see [Sources](#sources)). The ADR was written without a request to any API; spike S15 ([findings](../../spikes/s15-claude-native/FINDINGS.md), 2026-12-25, on Haiku 5.5, Sonnet 5.6 and Opus 5.6) then tested decisions 3 and 4 live.
 
 ## Context
 
@@ -132,34 +132,36 @@ askdare changes what comes before a thinking block in these places:
 **Recommended,** in this order:
 
 1. **Nothing changes inside a turn.** Instructions and tools are read once per turn. This matters most: during a tool loop the current turn's thinking has to go back, so there is no way out if its prefix changes.
-2. **Between turns, a hash decides.** With each native item the adapter stores a hash of what came before it as sent (`system`, `tools`, messages and the previous thinking block), over canonical JSON, because `jsonb` doesn't keep the order of keys. It replays thinking only where the hash still matches. A change therefore drops the thinking written before it and keeps what is written after. This needs no beta header and leaves no gap.
-3. **Every note goes in one place:** directly after the visitor's next message, as a `role: "system"` message, several notes together in their stored order. So none lands inside a turn, or between a call and its result.
-4. **Notes get a wording for that place.** Today's say "the *next* assistant message was written by a person" or "replaced your previous answer with the message that follows". Moved, they would describe Claude's own coming answer. Core gives such notes a fixed text that points back. An answer that was withheld or replaced is left out of Claude's requests, and only the replacement is sent.
-5. **The last step's rule** is a note for that call, after the tool results, not part of `system`. Later requests don't contain it, so the hash drops that step's own thinking. The lower output limit S6a advised for this step stays.
+2. **Between turns, a hash decides.** With each native item the adapter stores a hash of what came before it as sent (`system`, `tools` sorted by name, messages and the previous thinking block), over canonical JSON, because `jsonb` doesn't keep the order of keys. An older thinking block that is left out doesn't make a later one invalid. The adapter replays thinking only where the hash still matches. A change therefore drops the thinking written before it and keeps what is written after. This needs no beta header and leaves no gap. Switching to another Claude model and back needs no rule of its own.
+3. **Every note goes in one place:** after the **last** of the visitor's messages before the next answer, as `role: "system"` messages, several notes together in their stored order. A visitor can send several messages in a row, and Claude answers 400 to a `system` message with a `user` message after it. So none lands inside a turn, or between a call and its result.
+4. **Notes get a wording for that place.** Today's say "the *next* assistant message was written by a person" or "replaced your previous answer with the message that follows". Moved, they would describe Claude's own coming answer. Core gives such notes a fixed text that points back, and starts each with a fixed line such as "This app received the following while the visitor was writing.": without it, Haiku acted on the note in 3 of 9 tries, with it in 9 of 9. An answer that was withheld or replaced is left out of Claude's requests, and only the replacement is sent.
+5. **The last step's rule** is a note for that call, after the tool results, not part of `system`. **It is required:** when another tool was still needed, no model gave a usable answer without it (0 of 15; Sonnet and Opus returned an empty one), and all did with it (15 of 15). Later requests don't contain it, so the hash drops that step's own thinking. The lower output limit S6a advised for this step stays.
 6. **A 400 from the check anyway** is retried once without the thinking of earlier turns, and a stored marker keeps that thinking out from then on. It is logged without content.
 
 - **Only askdare's fixed texts** go in `role: "system"` messages. The page's context stays in the user message (ADR-0013), tool results stay tool results, and a name a person typed, such as a team member's in a live chat, stays out.
 - **Instructions that change every turn** (a clock, for example) work, but cost the earlier reasoning and the cache each time. ADR-0026 wanted per-request context out of `system`, but a function returns one text, and the library can't tell which part of it changed. Outside production the adapter warns once per bot, and the docs show a tool as the place for changing facts.
 - **Models that refuse `role: "system"` messages** aren't supported by the adapter. `doctor`'s request contains one, so it finds out before a visitor does.
-- Anthropic's own setting (`prefix_mismatch_behavior: "drop_block"`) is a beta, and its docs advise against sending it on every conversation. The spike compares both.
+- Anthropic's own setting (`prefix_mismatch_behavior: "drop_block"`) is a beta, and its docs advise against sending it on every conversation. The hash left out exactly what it drops, in 28 of 28 comparisons, so askdare doesn't send it.
 - OpenAI's path keeps its behavior in 0.10. Whether rules 1 and 5 would help GPT-6.2 and later there too is a question for a task of its own.
 
 ### 4. The Claude adapter
 
 | Topic | Behavior |
 | --- | --- |
-| Reply options | `suggest_replies` before the answer (ADR-0026, decision 6): one more call, about 1.7 s, on turns that offer options. `anthropic({ models: { [id]: { replies: 'off' } } })` turns it off. The library names no model |
-| Knowledge | Your own index only, with the results and `[k…]` citation markers every other model gets today. They live in the stored text, so sources survive a reload and a change of provider. Claude's `search_result` blocks gave good citations in S6a, but would need another prompt rule, passages in the port and a translation back into markers. The spike compares the two. `knowledge.vectorStoreId` is refused at startup |
+| Reply options | `suggest_replies` before the answer (ADR-0026, decision 6): never after it, where Sonnet and Opus lost 7 of 10 answers. On Sonnet and Opus it is one more call, about 1 s, on turns that offer options; Haiku writes the options in the same response as the answer. `anthropic({ models: { [id]: { replies: 'off' } } })` turns it off. The library names no model |
+| Knowledge | Your own index only, with the results and `[k…]` citation markers every other model gets today. They live in the stored text, so sources survive a reload and a change of provider. Claude's `search_result` blocks cite equally well, but cost 1.7 to 1.9 times as much per answer and would need another prompt rule, passages in the port and a translation back into markers. `knowledge.vectorStoreId` is refused at startup |
 | Attachments | Images and PDFs inline, from a file store (`files`). Without one, `attachments` is refused at startup |
 | Caching | On, with the 5-minute lifetime |
 | Settings | `model.reasoning.effort` maps to `output_config.effort`; a value Claude lacks and `model.verbosity` are refused at startup. The docs advise setting it: `medium` is the default on some models and `high` on others |
+| Output limit | 4,096 tokens by default, thinking included, since Haiku cut off one answer at 1,024. The forced last step keeps 1,024. A bot's own limit wins |
+| Cut-off or empty answers | An answer cut off inside a tool call is stored without that call, or Claude refuses the next request. An empty answer with `end_turn` is an error (`upstream_error`), never shown as an empty message |
 | End user | `metadata.user_id` gets the same HMAC pseudonym OpenAI gets today, never an ID or an e-mail |
 | Refusals | The visitor sees the usual text for `content_filter`, any partial answer is withdrawn, and **no call of that response runs**. A stored note keeps the declined turn (message, calls, results and partial answer) out of every later request, like ADR-0042's blocked message, or the conversation would be refused from then on. If a tool had already acted, the note says so. History still shows the turn |
 | Retry after a refusal | `models: { [id]: { refusalFallback: true } }` lets Anthropic retry on the model it recommends (beta). Off by default: it isn't available for every model, and another model then answers |
 | Grader | Structured outputs, if the model's entry says so, as in ADR-0042 |
-| Errors | 401, 402, 403 and 404, an unknown model, a refused parameter, a retention mismatch and both kinds of spend limit: `bot_unavailable`. `model_context_window_exceeded` or a prompt that is too long: `error.conversationTooLong`. Other 429s, 5xx and 529: `upstream_error`, with `Retry-After` |
+| Errors | 401, 402, 403 and 404, an unknown model, a refused parameter, a retention mismatch, both kinds of spend limit and an account without credits (a 400 `invalid_request_error` that says the credit balance is too low, not a 402): `bot_unavailable`. `model_context_window_exceeded` or a prompt that is too long: `error.conversationTooLong`. Other 429s, 5xx and 529: `upstream_error`, with `Retry-After` |
 | Refused at startup | `moderation` and voice (unless decision 6 supplies them), `webSearch`, `openaiConversations()`, `limits.compactAt`, `eval.serviceTier` |
-| `doctor` | The key and each bot's model through the free models endpoint; a warning when the bot's instructions change between two calls |
+| `doctor` | The key and each bot's model through the free models endpoint, then one free token count per bot with a `system` message in it. The second request finds an account without credits, which the models endpoint doesn't, and a model that refuses such messages. A warning when the bot's instructions change between two calls |
 
 **Only `api.anthropic.com` in 0.10.** Claude on Amazon Bedrock and Google Cloud uses other SDK packages and credentials, and doesn't have every feature. It matters for the EU: a site that must keep processing there can't use Anthropic directly today. The port leaves room for `bedrock()` later.
 
@@ -202,11 +204,11 @@ askdare changes what comes before a thinking block in these places:
 - **No `costUsd` for Claude.** Anthropic returns tokens, not a charge, and askdare holds no price table. The dashboard uses the app's `prices`.
 - **`AdminModelPrice` gets an optional `cacheWrite`.** Without it, writes are priced as plain input, 20 % below what Claude charges for them. Haiku 5.5 costs five times more for prompts above 100,000 tokens, which daily totals can't show. The docs say so.
 - Reports and OpenTelemetry carry the adapter's `id` as the provider.
-- **What it costs a site:** S6a's 20-turn conversation cost 0.25 USD on Opus 5.5, four times the estimate for OpenAI's mid-size model, and knowledge answers started about twice as late. Sonnet and Haiku are cheaper; the spike measures them.
+- **What it costs a site:** S6a's 20-turn conversation cost 0.25 USD on Opus 5.5, four times the estimate for OpenAI's mid-size model (in S15, the same questions cost 0.19 USD on Opus 5.6, 0.056 on Sonnet 5.6 and 0.0035 on Haiku 5.5), and knowledge answers started about twice as late.
 
 ### 9. Order of work, and a spike first
 
-**A spike comes first,** in `spikes/`, never merged into the library: a throwaway adapter behind the port of decision 1, on Haiku 5.5, Sonnet 5.6 and Opus 5.6. By S6a's costs (1.55 USD) we expect less than 10 USD, with a guard that stops before the limit. It must answer:
+**A spike comes first** (done on 2026-12-25 as [S15](../../spikes/s15-claude-native/FINDINGS.md), for 2.32 USD), in `spikes/`, never merged into the library: a throwaway adapter behind the port of decision 1, on Haiku 5.5, Sonnet 5.6 and Opus 5.6. By S6a's costs (1.55 USD) we expect less than 10 USD, with a guard that stops before the limit. It must answer:
 
 1. Do the rules of decision 3 hold with no 400: changed instructions, a changed tool, a missing file, notes during and after a turn, content read back from Postgres? How do they compare with `drop_block`?
 2. Do reply options before the answer, the last step and citations (markers against `search_result`) work on these models? S6a's numbers are from Opus 5.5. Haiku 5.5 may ignore a note after tool results.
@@ -227,7 +229,7 @@ askdare changes what comes before a thinking block in these places:
 | 8 | `cacheWrite` in the admin prices | S | Nothing |
 | 9 | `services` for voice and moderation | M | 3 |
 | 10 | The fallback model | M | 3, 6; may slip |
-| 11 | Docs, the threat model, a live test in the release gate | M | 6 to 9 |
+| 11 | Docs, the threat model, a live test in the release gate (the prefix check on Sonnet or Opus, or on Haiku with the strict beta setting: by default Haiku accepts a broken prefix) | M | 6 to 9 |
 
 Tasks 2 and 3 both change hot files, so they never run side by side. The rest of the roadmap's 0.10 (a longer verified list, `askdare migrate`, the EU recipe) doesn't wait for these.
 
@@ -302,7 +304,7 @@ If the live run changes ADR-0042 without rejecting it, for example a model that 
 
 ## What isn't confirmed
 
-1. Everything in decision 9's list. The prefix rules are designed from the docs, not measured.
+1. A real refusal. None came in 18 tries, so the spike only shows that a conversation goes on once a declined turn is left out. Output at high effort wasn't measured either.
 2. That Anthropic never returns a charged amount: the API reference shows no such field, but no page says so outright.
 3. The wording of Anthropic's error for a prompt that is too long. The classifier needs a recorded one.
 4. Legal questions, such as whether Anthropic's DPA suits a given site. This is a developer's reading.
@@ -320,6 +322,15 @@ Accepted with every recommendation. So:
 7. The fallback model is 0.10's last task, and may slip.
 8. The paid spike, for less than 10 USD, runs before task 4. Task 2 changes no behavior and task 8 doesn't touch Claude, so neither waits for it.
 
+## Amended after the spike (2026-12-25)
+
+Spike S15 answered decision 9's questions, and the maintainer accepted its 13 proposals. Samples are small, 4 to 6 runs per case. The decisions above are edited in place; what changed:
+
+1. **Decision 3:** notes go after the last of the visitor's messages, not after the next one, and start with a fixed line (rules 3 and 4). The last step's note is required (rule 5). Tools are hashed sorted by name, a missing older block doesn't invalidate a later one, and switching models needs no rule (rule 2). `drop_block` isn't used.
+2. **Decision 4:** the default output limit is 4,096 tokens, 1,024 on the forced last step. An account without credits is `bot_unavailable`, and `doctor` finds it with a token count. Calls that were cut off aren't stored, and an empty answer is an error. Reply options before the answer and askdare's `[k…]` markers are confirmed, with the real cost of the first.
+3. **Decision 9:** the live test checks the prefix on Sonnet or Opus, because Haiku's defaults hide a broken one.
+4. **Still open:** a real refusal, and output at high effort (see [What isn't confirmed](#what-isnt-confirmed)).
+
 ## Alternatives considered
 
 - **Claude through OpenRouter only.** The least work, and it stays available. But OpenRouter would see every conversation; its strict routing leads to Claude at Google and Amazon, not at Anthropic, so a site's own Anthropic contract and its terms don't apply; buying credits costs 5.5 %; and Claude's exact content blocks don't fit the Responses format. It remains right for a site that wants many models under one key.
@@ -328,7 +339,7 @@ Accepted with every recommendation. So:
 - **Claude inside core,** with the SDK as an optional peer. One package fewer, but every OpenAI user would carry its types and releases, and nothing would prove that the port works from outside.
 - **Neutral items only, without native content.** Claude would lose its reasoning after each turn, and tool loops need the blocks within one.
 - **Anthropic's format as the primary record.** ADR-0024 refused this for any provider: history, the console and a switch would each need a reader per vendor.
-- **Always sending `drop_block`,** or never replaying thinking from earlier turns. The first depends on a beta. The second is simplest and is the fallback if the spike shows that thinking from earlier turns doesn't help a chatbot.
+- **Always sending `drop_block`,** or never replaying thinking from earlier turns. The first depends on a beta. The second is simplest and stays the fallback; S15 showed that the hash works, so it isn't needed.
 - **The provider in `defineBot`,** and **one handler per provider.** ADR-0042 refused the first, because a bot would carry a key. The second works today for two bots, not for a set of bots that changes.
 - **The Vercel AI SDK as the layer for providers.** ADR-0002 and ADR-0026 refused it. askdare's rules for storage and the prefix check would still have to be written.
 - **Message threads or Claude Managed Agents for state.** Neither is ZDR-eligible (Managed Agents only when self-hosted, under an older arrangement). Threads can't be read or deleted, and Managed Agents would replace askdare's loop.

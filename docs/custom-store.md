@@ -279,6 +279,7 @@ interface ConversationStore {
   delete(id: string, signal?: AbortSignal): Promise<{ readonly fileIds: readonly string[] }>;
   sweep?(idleSince: number, limit: number): Promise<readonly { id: string; fileIds: readonly string[] }[]>;
   diagnose?(signal?: AbortSignal): Promise<readonly ConversationStoreCheck[]>;
+  import?(conversation: ImportedConversation, signal?: AbortSignal): Promise<boolean>;
 }
 ```
 
@@ -288,12 +289,15 @@ interface ConversationStore {
 | `info(id)` | The conversation's `botId`, `owner`, times and `version`, or `undefined` when it doesn't exist. The server compares `botId` and `owner` with the visitor's resume token, and answers a mismatch exactly like a conversation that doesn't exist. |
 | `context(id, { maxItems, model })` | What the next model call reads. An item store returns `{ kind: 'items', items, version }`: the latest `maxItems` items at most, cut forward to a visitor message so a turn is never split. With `model` (`{ provider, family }`), the items start at the latest compaction item of that provider and family instead, when it comes later: see below. |
 | `append(id, items, { expect })` | Appends the items in order, all or none, and returns the new version: the number of items stored. With `expect`, it throws `VersionConflictError` unless the conversation is still at that version, so of two concurrent turns only one writes. An item ID that is already stored is refused. |
-| `page(id, { before, limit })` | The newest `limit` items before `before`, oldest first, and a `before` for the next older page, absent at the start. `before` is opaque to the caller, at most 1,024 characters. The same `before` and `limit` must return the same items, and a `limit` up to 200 must be honoured: `POST /history` pages through a conversation by whole turns and reads a page again to continue inside it. |
+| `page(id, { before, limit })` | The newest `limit` items before `before`, oldest first, and a `before` for the next older page, absent at the start. `before` is opaque to the caller, at most 1,024 characters. The same `before` and `limit` must return the same items, and a `limit` up to 200 must be honoured: `POST /history` pages through a conversation by whole turns and reads a page again to continue inside it. Each item's `at` is the epoch milliseconds, a whole number, of the append that wrote it, or 0 when unknown. The console and the chat show it as the message's time. |
 | `delete(id)` | Deletes the conversation and returns the file IDs from its visitor messages, so the server deletes the files too. Deleting an unknown conversation is not an error. |
 | `sweep(idleSince, limit, signal?)` | Optional: deletes up to `limit` conversations with no append since `idleSince` (epoch milliseconds) and returns them with their file IDs, for retention. An aborted `signal` stops it before it deletes more. |
 | `diagnose()` | Optional: checks for `askdare doctor`, such as a reachable database with the right schema. |
+| `import(conversation)` | Optional: stores a whole conversation copied from OpenAI ([ADR-0051](adr/0051-migrate-conversations.md)), all or nothing, under its own ID and with its `botId`, `owner`, `createdAt` and `updatedAt`. Afterwards the version is the number of items, their `seq` runs from 1 and every `at` is 0. It resolves to `false`, and changes nothing, when the ID is already there. An item ID used twice throws and stores nothing. `importOnReturn` and `askdare migrate conversations` need it. |
 
-Items are provider-neutral: `message` (with `text`, `page_context`, `file` and `refusal` parts), `call`, `call_output`, and `native` for provider state that only the same provider reads back, such as encrypted reasoning. Store each item as given and return it unchanged: never rewrite a stored item, and never log its content.
+**IDs a store receives through `import`** are OpenAI's, such as `conv_…`: letters, digits, `_` and `-`, at most 128 characters, starting with a letter or digit. Every other method must then accept that ID, and `info` and `sweep` return it as it was given. `postgresConversations()` keys the row by a UUID made from the ID's SHA-256 and keeps the ID beside it, so the lookups stay on the primary key.
+
+Items are provider-neutral: `message` (with `text`, `page_context`, `file` and `refusal` parts), `call`, `call_output`, and `native` for provider state that only the same provider reads back, such as encrypted reasoning. A `native` item may also be a provider's own copy of an answer. It then lists the IDs of the items it repeats in `covers`, and is appended together with them. Store each item as given and return it unchanged: never rewrite a stored item, and never log its content. Keep item IDs as written, since `covers` refers to them.
 
 A `native` item with `kind: 'compaction'` is a summary of everything before it, written after a turn when the bot sets `limits.compactAt` ([ADR-0029](adr/0029-compaction-for-item-stores.md)). `context()` starts there when `model` matches the item's `provider` and `family`: a store needs `kind`, `provider` and `family`, never `data`, to find it. `page()` returns it like any other item, and history leaves it out. A store that ignores `model` still works, since askdare cuts the window again, but it reads the whole conversation on every turn.
 
@@ -345,6 +349,8 @@ conversationStoreContract('myConversations', () => myConversations(), { describe
 | `files` | fake IDs | Two real file IDs, for a store that checks them. |
 | `unknownId` | a random UUID | An ID the store never issued. |
 | `timeoutMs` | the runner's | A per-test timeout for a store behind a network. |
+
+When the store has `import`, the cases whose titles start with `import:` run too. They import conversations under IDs such as `conv_contract_<hex>` and check that the copy keeps its ID, owner, times and items, that a later `append` goes on after them, that a second import of the ID returns `false` and changes nothing, that two at once store one copy, that one with an item ID used twice stores nothing, that `delete` takes the original ID, and, with `sweep`, that an idle copy is swept and reported under its original ID. A store without `import` passes them without running them.
 
 Run it against a real database: concurrent appends and sweeps can't be shown with a mock.
 

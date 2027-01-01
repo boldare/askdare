@@ -73,12 +73,12 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 ## `defineBot`
 
-`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotModel`, `ReasoningEffort`, `Verbosity`, `BotContext`, `BotVersion`, `BotExperiment`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits`, `HandoffAvailabilityContext`, `LiveChatConfig` and `LiveChatLimits`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
+`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotModel`, `ReasoningEffort`, `Verbosity`, `BotContext`, `BotVersion`, `BotExperiment`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits`, `HandoffAvailabilityContext`, `HandoffUnavailable`, `HandoffLink`, `LiveChatConfig`, `LiveChatLimits` and `LiveWholeConversation`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
 
 | Field | Type | Default | Rules |
 | --- | --- | --- | --- |
 | `id` | `string` | required | 1–48 lowercase letters, digits or dashes, starting with a letter or digit. Used in the script tag (`widget.js?bot=<id>`) and in routes. Unique within a handler. |
-| `model` | `string \| BotModel` | required | An OpenAI model ID, not empty, or `{ id, reasoning: { effort }, verbosity }`. askdare never picks a model for you. See [Model settings](#model-settings). |
+| `model` | `string \| BotModel` | required | A model ID of the bot's provider, not empty, or `{ id, reasoning: { effort }, verbosity }`. askdare never picks a model for you. See [Model settings](#model-settings). |
 | `instructions` | `string \| (context: BotContext) => string` | required | A non-empty string, or a function. See [Instructions](#instructions). |
 | `version` | `string` | `'default'` | The name of `instructions`, in every report and admin record. 1–32 lowercase letters, digits or dashes, starting with a letter. See [Prompt versions](#prompt-versions). |
 | `versions` | `Record<string, BotVersion>` | none | Other versions of the instructions by name: `{ instructions }`, a string or a function as above. Names as `version`, all different; at most 10 versions with the bot's own. |
@@ -90,8 +90,9 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `attachments` | `AttachmentConfig` | off | Images and PDFs from visitors. See [Attachments](#attachments). |
 | `voice` | `VoiceConfig` | off | Dictation. See [Voice](#voice). |
 | `forms` | `Form[]` | `[]` | Forms the chat can show under an answer, from `defineForm`. At most 10, with unique names. The tool name `show_form` is reserved. Forms the model may show need `onLead` in `createChatHandler`. See [Forms and leads](forms.md). |
-| `handoff` | `boolean \| HandoffConfig` | off | Lets the visitor or the model ask for a person: `model`, `button`, `form`, `available`, `content`, `limits` and `live`. Needs `onHandoff` or `liveChannel` in `createChatHandler`. The tool name `handoff` is reserved. See [Handoff to a person](handoff.md#options). |
-| `handoff.live` | `boolean \| LiveChatConfig` | off | A live chat with a person in the same window after the request: `waitMinutes` (1–120, default 10), `idleMinutes` (1–240, default 30), `names` (default `false`) and `limits: { perMinute, perConversation }` (default 10 and 200) for the visitor's live messages. `true` takes the defaults. Needs `liveChannel` in `createChatHandler`. See [Live chat](handoff.md#live-chat). |
+| `handoff` | `boolean \| HandoffConfig` | off | Lets the visitor or the model ask for a person: `model`, `button`, `form`, `available`, `content`, `limits`, `live` and `unavailable`. Needs `onHandoff` or `liveChannel` in `createChatHandler`, or `admin.console.live` for a bot with `live`. The tool name `handoff` is reserved. See [Handoff to a person](handoff.md#options). |
+| `handoff.live` | `boolean \| LiveChatConfig` | off | A live chat with a person in the same window after the request: `waitMinutes` (1–120, default 10), `idleMinutes` (1–240, default 30), `names` (default `false`), `limits: { perMinute, perConversation }` (default 10 and 200) for the visitor's live messages, `wholeConversation` (default `false`: `true` or `{ maxMessages, maxCharacters }`, 1–1,000 and 4,000–400,000, default 200 and 100,000), the earlier messages in the request's thread, which needs `content: 'transcript'` and a live channel with `earlier()`, and `answerIn` (`'both'` by default, `'channel'` or `'console'`: where a new chat opens), and `join` (default `false`: `true` or `{ checkSeconds, notice }`, with `checkSeconds` from 5 to 60 or `false`, default 15, and `notice` `true` by default), which lets colleagues join a conversation from its review in the admin console though the visitor never asked. `join` needs `admin.console.live`, and the route refuses to load with `answerIn: 'channel'`. A page built with the AI SDK or AG-UI add-on carries no live chat, so such a bot leaves `join` off. `true` takes the defaults. Needs `liveChannel` or `admin.console.live` in `createChatHandler`, as `answerIn` names. See [Live chat](handoff.md#live-chat) and [The whole conversation](handoff.md#the-whole-conversation). |
+| `handoff.unavailable` | `HandoffUnavailable` | off | What happens while `available` says nobody is there (ADR-0056): `hide` (`false`, `true` or `'button'`, default `false`), `form` (another form's name or `false`, default `handoff.form`), `message` (plain text up to 500 characters, one string, one per language, or a function) and `link` (`{ url, label }` with an `https:`, `mailto:` or `tel:` URL up to 2,048 characters and a one-line label up to 120 characters, or a function), and `afterMissed` (default `false`: with `true`, the same is offered once a live chat request waited `waitMinutes` with nobody joining, which needs `handoff.live` and a form, `message` or `link`). Functions get what `available` gets and share its two seconds, and after a missed chat get the request's language and no identity. Needs `available`. Not the text key of the same name. See [While nobody is available](handoff.md#while-nobody-is-available). |
 | `moderation` | `ModerationConfig` | off | OpenAI moderation of messages, answers or both. See [Guardrails](guardrails.md#moderation). |
 | `onInput` | `(text, context) => GuardVerdict \| undefined` | off | Your rule for each visitor message: allow, block or redact. See [Guardrails](guardrails.md#your-own-rules-oninput-and-onoutput). |
 | `onOutput` | `(text, context) => GuardVerdict \| undefined` | off | Your rule for each finished answer. Answers are then held back until checked. See [Guardrails](guardrails.md#streaming-while-answers-are-checked). |
@@ -138,7 +139,7 @@ defineBot({
 
 | Field | Values | What it does |
 | --- | --- | --- |
-| `id` | string, required | The OpenAI model ID, as in the string form. |
+| `id` | string, required | The model ID of the bot's provider, as in the string form. |
 | `reasoning.effort` | `'none'`, `'minimal'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'` | How long the model thinks before it answers. Lower is faster and spends fewer output tokens; higher answers harder questions better. OpenAI recommends `low` for chat assistants and customer support. |
 | `verbosity` | `'low'`, `'medium'`, `'high'` | How long and detailed the answers are. OpenAI recommends it over asking for brevity in the instructions. |
 
@@ -147,6 +148,7 @@ defineBot({
 - **Which values a model takes depends on the model**, and the API can't say in advance: for example, some models reject `none` or `minimal`, and older models take only `verbosity: 'medium'`. The model's page in [OpenAI's docs](https://developers.openai.com/api/docs/models) lists them. `defineBot` checks only that the value is on the lists above, so a typo fails at startup. Run `npx @boldare/askdare doctor` before you deploy a change to the model or its settings: it sends them and names a value the model rejects. In production, a rejected setting fails every turn with `bot_unavailable` ([troubleshooting](troubleshooting.md#the-assistant-is-unavailable)).
 - **Raise `limits.maxOutputTokens` with the effort.** Reasoning tokens are output tokens, so at a high effort the model can spend the whole limit thinking and answer nothing. `doctor` warns when the effort is `high` or above and `maxOutputTokens` is under 4,096.
 - **Costs:** the effort changes the output tokens of each turn more than any other setting ([Costs](costs.md#choosing-a-model)).
+- **On another provider.** On Claude from Anthropic, `reasoning.effort` takes `low`, `medium`, `high`, `xhigh` and `max`, and `verbosity` is refused at startup. With a provider given as a function, the bot answers `bot_unavailable` on its first message instead. On OpenRouter, `verbosity` is refused. See [Model providers](providers.md).
 
 `temperature`, `top_p`, `reasoning.summary`, `reasoning.mode` and `service_tier` are not settings: current reasoning models reject sampling parameters, and the others are left out on purpose ([ADR-0036](adr/0036-model-settings.md), decision 1). Eval runs alone can use OpenAI's Flex tier, with `createChatHandler({ eval: { serviceTier: 'flex' } })` ([Testing answers](eval.md#paying-less-flex)).
 
@@ -160,6 +162,8 @@ defineBot({
 | `identity` | `VisitorIdentity \| undefined` | The signed-in visitor, verified with `IDENTITY_SECRET`. `undefined` for anonymous visitors. See [Signed-in visitors](identity.md). |
 
 Put no secrets in instructions. Assume visitors can make the model reveal them.
+
+On a provider that checks that a conversation is append-only, such as Claude, the instructions are read once per turn. A change between turns costs the model's earlier reasoning and part of the prompt cache, so put facts that change, such as the date or a stock level, in a [tool](tools.md) ([Claude from Anthropic](providers.md#claude-from-anthropic)).
 
 ### Prompt versions
 
@@ -308,7 +312,7 @@ Limits bound what visitors can cost ([ADR-0004](adr/0004-threat-model.md)). Ever
 
 | Limit | Default | What it counts | Allowed |
 | --- | --- | --- | --- |
-| `maxOutputTokens` | `1024` | Tokens in one model response | 16–128,000 |
+| `maxOutputTokens` | `1024`, or a model adapter's own: 4,096 on [`@boldare/askdare-anthropic`](../packages/askdare-anthropic), and 1,024 on a turn's last step | Tokens in one model response | 16–128,000 |
 | `maxInputChars` | `4000` | Characters in one visitor message | 1–100,000 |
 | `maxSteps` | `5` | Model calls per turn, tool round trips included | 1–20 |
 | `turnTimeoutMs` | `120_000` | Milliseconds a whole turn may take. Keep it below the route's `maxDuration`. | 1,000–900,000 |
@@ -337,7 +341,7 @@ Limits bound what visitors can cost ([ADR-0004](adr/0004-threat-model.md)). Ever
 What happens at a limit:
 
 - **Rates** answer `rate_limited`, with a `Retry-After` header. So does `maxTurns`, which asks the visitor to start a new conversation.
-- **Token budgets** answer `budget_exceeded` until midnight UTC. Before each model call, askdare reserves an estimate against `dailyTokens`, `dailyTokensPerIp` and the handler's `globalDailyTokens`. The estimate covers the conversation so far, the new message, `maxOutputTokens`, attached files and file search results. A bot with tools reserves the next call before each tool round, and answers without tools when a budget can't hold it. When the turn ends, the real usage replaces the estimate: input read from the prompt cache counts as a tenth of a token, close to its price, and everything else, cache writes included, as a whole token. The estimate counts the conversation so far as whole tokens, in case the cache has gone cold. A turn that fails or is cut off keeps the estimate charged.
+- **Token budgets** answer `budget_exceeded` until midnight UTC. Before each model call, askdare reserves an estimate against `dailyTokens`, `dailyTokensPerIp` and the handler's `globalDailyTokens`. The estimate covers the conversation so far, the new message, what the call can write (`maxOutputTokens`, or the provider's default when the bot sets none), attached files and file search results. A bot with tools reserves the next call before each tool round, and answers without tools when a budget can't hold it. When the turn ends, the real usage replaces the estimate: input read from the prompt cache counts as a tenth of a token, close to its price, and everything else, cache writes included, as a whole token. The estimate counts the conversation so far as whole tokens, in case the cache has gone cold. A turn that fails or is cut off keeps the estimate charged.
 - **Speech budgets** reserve `voice.maxSeconds` per dictation, then charge the duration OpenAI reports. When one is spent, dictation answers `budget_exceeded` until midnight UTC.
 - **`maxInputChars`** rejects a longer message with `invalid_input`.
 - **`compactAt`** reserves the compaction's estimate against the same token budgets after the turn, and skips the compaction when they can't hold it.
@@ -400,6 +404,7 @@ Everything in `widget` is sent to browsers. Never put secrets in it. [Styling](s
 | `colorScheme` | `'auto' \| 'light' \| 'dark'` | `'auto'` | `'auto'` follows the visitor's system setting. |
 | `css` | `string` | none | Your own CSS, up to 50,000 characters. It loads after the theme. |
 | `themes` | `Record<string, PresetName \| ThemeDefinition \| { theme, css? }>` | none | Up to 8 more looks a page can switch to, keeping the conversation. Names are 1–32 characters of `a-z`, `0-9` and `-`; `default` is reserved for the bot's own look. A look's `css` (up to 50,000 characters) replaces `css`. See [Themes](themes.md#several-looks-for-one-bot). |
+| `times` | `boolean \| 'live' \| 'all' \| { show?, messages?, days?, groupMinutes?, clock? }` | `'live'` | When messages were written ([ADR-0058](adr/0058-message-times.md)). `show`: `'live'` (default) for a live chat's messages from the request on, `'all'` (or `true`) for every message, `false` for none. `messages`: `'group'` (default) for one time under the last message of each group one author wrote within `groupMinutes`, `'each'`, `'hover'` (seen only on hover, focus or a tap) or `false`. `days`: `true` (default) for a separator per day, "Today", "Yesterday" or the date from the browser, unless every message is from today. `groupMinutes`: a whole number from 1 to 60, default 5. `clock`: `'auto'` (default, the visitor's language's clock), `'12h'` or `'24h'`, also for a live chat's lines. A value is the same as `{ show: value }`. `false` keeps the chat as before, with times only on a live chat's lines. An unknown key or a value out of range stops `defineBot`. Times come from the conversation store, so on `openaiConversations()` a reloaded message has no time. See [Styling](styling.md#message-times). |
 
 The text defaults come from the built-in dictionary of the configured language. The table shows the English ones, which `'auto'` also uses. Texts ship in English, Czech, German, Spanish, French, Italian and Polish.
 
@@ -413,8 +418,8 @@ The options of the route file, with its hooks (`onError`, `onUsage`, `onFeedback
 
 | Variable | Read by | Meaning |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | `createChatHandler`, `npx @boldare/askdare kb sync`, `npx @boldare/askdare doctor` | The OpenAI API key. Default for `openaiApiKey`. Required, unless the handler has another `provider` and nothing else uses OpenAI, such as `openaiEmbedder()`. |
-| `OPENROUTER_API_KEY` | `openRouter()`, `npx @boldare/askdare doctor` | The [OpenRouter](providers.md) API key. Default for its `apiKey`. Needed only with `provider: openRouter()`. |
+| `OPENAI_API_KEY` | `createChatHandler`, `npx @boldare/askdare kb sync`, `npx @boldare/askdare doctor` | The OpenAI API key. Default for `openaiApiKey`, and for `openai()` without `apiKey`. Required, unless `provider` gives every bot a provider that doesn't read it and nothing else uses OpenAI, such as `openaiEmbedder()`. |
+| `OPENROUTER_API_KEY` | `openRouter()` without `apiKey`, `npx @boldare/askdare doctor` | The [OpenRouter](providers.md) API key. Read on the first request that needs it, whether `openRouter()` is the `provider` or a provider function returns it. `openRouter({ apiKey })` never reads it, even when that key is empty or `undefined`. |
 | `CHAT_SECRET` | `createChatHandler`, `npx @boldare/askdare doctor` | Default for `secret`. Required. `doctor` signs its request to your app with it. |
 | `CHAT_SECRET_PREVIOUS` | `createChatHandler`, `npx @boldare/askdare doctor` | Former secrets, comma-separated. Default for `previousSecrets`. |
 | `IDENTITY_SECRET` | `createChatHandler`, `npx @boldare/askdare doctor` | Default for `identitySecret`. Optional: without it, identity is off. |
@@ -452,6 +457,14 @@ The library doesn't read these. `npx @boldare/askdare init`, the starter and the
 | `KV_REST_API_TOKEN` | Used when `UPSTASH_REDIS_REST_TOKEN` isn't set. |
 
 A database from the Vercel Marketplace (Upstash for Redis) sets the `KV_` names in the project. One created in the Upstash console shows the `UPSTASH_` names to copy. The store reads them on first use, not at import.
+
+### `@boldare/askdare-anthropic`
+
+| Variable | Notes |
+| --- | --- |
+| `ANTHROPIC_API_KEY` | Read by `anthropic()` when no `apiKey` is given, on the first request. Never read when `apiKey` is given, even as `undefined` or empty. |
+
+No other variable of Anthropic's SDK takes effect: not its base URL, custom headers, log level or tracing, and no other credential. See [Claude from Anthropic](providers.md#claude-from-anthropic).
 
 ## Where to go next
 

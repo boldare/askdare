@@ -29,6 +29,8 @@ Already set up `site/.env.local` or `examples/starter/.env.local` (from `.env.ex
 
 The file search smoke tests run only with `SMOKE_VECTOR_STORE_ID` (or the starter's `KB_VECTOR_STORE_ID`): a store synced from `site/knowledge` with `pnpm --dir site kb:sync`. It is not deleted afterwards, so the next run reuses it. One of them checks that `handoff` and `show_form` are left out of `allowed_tools` on a turn's last step, which keeps `allowed_tools` only with a hosted tool such as file search.
 
+Another one runs a bot with `handoff.unavailable.hide: true` while nobody is available ([ADR-0056](adr/0056-when-nobody-is-available.md)), and a visitor asks for a person. It checks that no request allows `handoff`, that every request's instructions hold the fixed sentence, and that the turn ends `completed` with text, not `max_steps` or `max_output_tokens`.
+
 ## 3. Run
 
 ```bash
@@ -37,6 +39,8 @@ cd spikes/s1-openai && pnpm install --ignore-workspace && pnpm start   # spike S
 ```
 
 Both clean up what they create (conversations, files, vector stores).
+
+`pnpm smoke migrate` moves a short conversation from OpenAI into memory with `importOnReturn`, goes on with a stateless turn that refers back to it, then deletes the original ([ADR-0051](adr/0051-migrate-conversations.md)). With `SMOKE_VECTOR_STORE_ID` it adds a file search turn before the move.
 
 ### OpenRouter
 
@@ -53,6 +57,21 @@ pnpm smoke openrouter
 - Without `OPENROUTER_API_KEY`, the test is skipped.
 
 This doesn't verify a model for the docs: the probes in `spikes/s6b-open-responses` do ([what a provider must pass](providers.md#what-a-provider-must-pass)).
+
+### Claude, straight from Anthropic
+
+`pnpm smoke packages/askdare-anthropic` checks [`@boldare/askdare-anthropic`](../packages/askdare-anthropic) on Anthropic's own API: the doctor's checks, two plain turns, a turn that calls two tools and a follow-up, a forced last step that answers in text, instructions that change between turns, a token count with an edited earlier message that the prefix check must refuse, a turn with an image and a PDF sent inline, an answer that follows an output schema as the eval grader's call has one, and an unknown model. With `refusalFallback` for the smoke model, it also checks the doctor's three checks, a plain turn with the beta header and `fallbacks`, and a history with a `fallback` block written by hand, sent with the option and left out without it. No prompt is meant to be refused, so an answer that another model takes over hasn't run live. On 28 December 2026 the first nine cases passed on Claude Sonnet 5.6, and on 29 December the four with `refusalFallback`. The adapter's tests run against a fake API built from the streams spike S15 recorded.
+
+In the Claude Console, create a workspace only for this, with a **spend limit** of a few US dollars, and a key in it. Copy the key and add it to the same file:
+
+```bash
+printf 'ANTHROPIC_API_KEY=%s\n' "$(pbpaste)" >> .env.smoke.local && chmod 600 .env.smoke.local && pbcopy < /dev/null
+pnpm smoke packages/askdare-anthropic
+```
+
+- It uses Claude Sonnet 5.6, since Haiku's defaults hide a broken prefix (S15). `SMOKE_ANTHROPIC_MODEL=<model ID>` picks another one. The cases with `refusalFallback` need a model that has a fallback after a refusal, as Sonnet 5.6 does and Haiku 5.5 doesn't.
+- It makes about 17 short paid calls and 6 free ones. Estimated from list prices, not measured: under 0.08 USD on Sonnet 5.6. The test prints each call's usage, never the key or the answers (add `--disableConsoleIntercept=true` to see it).
+- Without `ANTHROPIC_API_KEY`, the test is skipped.
 
 ### A bot that says it is an AI
 
@@ -82,7 +101,7 @@ printf 'OPENAI_BASE_URL=https://eu.api.openai.com/v1\n' >> .env.smoke.local
 ASKDARE_CONTRACT_OPENAI=1 pnpm smoke
 ```
 
-A run makes a handful of short model calls and a few file and conversation requests, well under 1 USD. Record the date and the result in [Deployment](deployment.md#regional-openai-endpoints). Remove the line again before the next run against the global project.
+A run makes a handful of short model calls and a few file and conversation requests, well under 1 USD. Record the date and the result in [Deployment](deployment.md#regional-openai-endpoints) and in [Keeping chat data in the EU](recipe-eu.md#what-was-tested). Remove the line again before the next run against the global project.
 
 ### The S3 file store against AWS S3 and R2
 
@@ -161,7 +180,7 @@ A run sends one report with a transcript twice, with a new requester under `exam
 Before a release that changes `@boldare/askdare-slack`, test it against a real Slack workspace. The unit and integration tests use a fake Slack written from Slack's docs; this run checks the real answers, in two parts: a smoke test that needs no public URL, and a round trip through a tunnel, with Slack calling a local app. Neither needs a paid plan.
 
 1. **A free workspace, only for this.** Create one at [slack.com/get-started](https://slack.com/get-started) (the free plan is enough), and in it a channel such as `#askdare-smoke`.
-2. **The app.** At [api.slack.com/apps](https://api.slack.com/apps), **Create New App**, **From a manifest**, in that workspace, with the manifest from the [add-on's README](../packages/askdare-slack/README.md#set-up-slack). Add `users:read` to its scopes (the test reads a name), and for now leave out the whole `event_subscriptions` block: Slack can verify a Request URL only once the app runs (step 6). **Install App**, then invite it in the channel: `/invite @Website chat`.
+2. **The app.** At [api.slack.com/apps](https://api.slack.com/apps), **Create New App**, **From a manifest**, in that workspace, with the manifest from the [add-on's README](../packages/askdare-slack/README.md#set-up-slack). Add `users:read` (the test reads a name and a presence) and `dnd:read` (`slackAvailability`'s Do Not Disturb) to its scopes, and for now leave out the whole `event_subscriptions` block: Slack can verify a Request URL only once the app runs (step 6). **Install App**, then invite it in the channel: `/invite @Website chat`.
 3. **The variables** in `.env.smoke.local`, the same way as the OpenAI key (from the clipboard, not typed into the shell):
 
    ```bash
@@ -172,14 +191,14 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
    SMOKE_SLACK_USER_ID=…          # optional: your profile, ⋯, Copy member ID, U…
    ```
 
-   Without the first four, the test is skipped.
+   Without the first four, the live channel's test is skipped. The `slackAvailability` case needs only `SMOKE_SLACK_TOKEN` and `SMOKE_SLACK_USER_ID`, and is skipped without them.
 4. **The smoke test:**
 
    ```bash
    pnpm smoke packages/askdare-slack
    ```
 
-   It posts a one-way request and a live one, and signs two events with the real signing secret: a reply, which makes the add-on read the request's metadata back through `conversations.history` and check it was posted by this app, and a ✅. It then sends three messages of a visitor (one with `<!channel>`, one of 4,000 characters, and one full of `<!`, `<@` and `<#`), closes the chat, and reads the thread with `conversations.replies` (the test only; the add-on never calls it) to check each arrived whole and in one post, in a quote with no mention or link in it. Slack's docs don't say how long a quote may be: if the long one fails, Slack refused its quote and the add-on posted the labelled line instead. Nobody in the channel should get an `@channel` notification. The run leaves two requests and their threads in the channel.
+   It posts a one-way request and a live one, and signs two events with the real signing secret: a reply, which makes the add-on read the request's metadata back through `conversations.history` and check it was posted by this app, and a ✅. It then sends three messages of a visitor (one with `<!channel>`, one of 4,000 characters, and one full of `<!`, `<@` and `<#`), closes the chat, and reads the thread with `conversations.replies` (the test only; the add-on never calls it) to check each arrived whole and in one post, in a quote with no mention or link in it. Slack's docs don't say how long a quote may be: if the long one fails, Slack refused its quote and the add-on posted the labelled line instead. It also posts a long earlier conversation (`handoff.live.wholeConversation`) to a third request's thread, about 30,000 characters at one post a second, and checks that every message appears once across the request and the thread, that each post is within 4,000 characters, and that no mention was read. Nobody in the channel should get an `@channel` notification. The run leaves three requests and their threads in the channel. The `slackAvailability` case asks Slack whether you are active, with and without `doNotDisturb: 'unavailable'`, and checks that each answer comes within two seconds with no warning. It also asks for a made-up member ID and checks the `user_not_found` warning, which must hold no ID.
 5. **An app with the live channel,** in a throwaway worktree of the branch, so nothing of it is committed: `git worktree add ../askdare-slack-live`, then `pnpm install` and `pnpm build` there. In its `examples/starter`:
    - `pnpm add @boldare/askdare-slack@workspace:*`;
    - in `askdare.config.ts`, give the bot `handoff: { live: { names: true }, content: 'summary' }`;
@@ -207,11 +226,25 @@ Before a release that changes `@boldare/askdare-slack`, test it against a real S
    - restart `pnpm dev` and reply again: the first reply after a cold start still arrives (one `conversations.history` read within Slack's three seconds; Slack's **Event Subscriptions** page lists no failed deliveries);
    - ✅ on the request: `live '' live` answers `"state":"ended"`, and the thread says the chat has ended; one more reply in the thread gets the sentence that the visitor's conversation is gone;
    - a new chat left alone for the bot's `waitMinutes` (set it to 1 to wait less): the next `live '' live` answers `"missed"`, and the thread says nobody joined in time.
+
+   Then check the whole conversation. Give the bot `handoff: { live: { names: true, wholeConversation: true }, content: 'transcript' }`, and keep the route's `maxDuration` at 300. Start a new conversation longer than one history page (about 100 stored items): about 60 turns through the `T` and `R` lines and `live ',"text":"…"' messages`, one of them with `<!channel>` early on. Then `live '' handoff`, and record in the pull request:
+   - the request in the channel, with the newest messages
+   - in its thread, after the instructions, posts about a second apart, each starting with "Earlier in this conversation (n of m):"
+   - every earlier message once, oldest first, from "Hi" up to the message just before the request's first one, with nothing posted twice
+   - the old `<!channel>` as text, with no notification
+   - a ✅ on one of those posts ends the chat.
+
+   Then check `slackAvailability` on the same bot, which has no form. In `askdare.config.ts`, add `available: slackAvailability({ token: process.env.SLACK_BOT_TOKEN ?? '', people: ['<your member ID>'], cacheSeconds: 10, doNotDisturb: 'unavailable' })` to its `handoff`, with `slackAvailability` imported from `@boldare/askdare-slack`. Start a new conversation for each line (the `T` and `R` lines above), then `live '' handoff`, and record each in the pull request:
+   - while you are active in Slack: `{"state":"waiting"}`.
+   - **Set yourself as away** in Slack's menu under your picture, wait 10 seconds: `{"state":"unavailable"}`, and nothing new in the channel.
+   - back to active, with a notification schedule (**Preferences**, **Notifications**) that covers now: `{"state":"unavailable"}`.
+   - with no schedule that covers now, pause notifications by hand: record what happened. Slack doesn't show an app such a pause, so `waiting` is expected.
+   - quit Slack on the computer and keep only the phone app open: record whether you stayed active.
 8. **Clean up:** stop the tunnel, remove the worktree, and in the app's settings remove the Request URL or delete the app.
 
 ## 4. Afterwards
 
-- Revoke or rotate the key when you no longer need it, and the OpenRouter, S3, R2 and HubSpot keys too.
+- Revoke or rotate the key when you no longer need it, and the OpenRouter, Anthropic, S3, R2 and HubSpot keys too.
 - Delete the Zendesk test client (Admin Center, Apps and integrations, APIs, OAuth clients).
 - Delete the Slack test app (api.slack.com/apps, Basic Information, Delete App), which revokes its token.
 - Check the project's usage page. A full S1 run uses a few tens of thousands of tokens.

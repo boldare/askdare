@@ -3,13 +3,9 @@ import type { ResponseFileSearchToolCall } from 'openai/resources/responses/resp
 import { describe, expect, it } from 'vitest';
 import { MarkerMerger, mergeRepeatedMarkers } from '../citation-markers';
 import { guardNote } from '../conversations/guard-notes';
-import {
-  addSources,
-  citationSource,
-  consultedByAnswer,
-  type KnowledgeSources,
-  withConsulted,
-} from './citations';
+import type { KnowledgeSources } from '../turn/citation-registry';
+import { withConsulted } from '../turn/consulted';
+import { addSources, citationSource, consultedByAnswer } from './citations';
 
 type Results = NonNullable<ResponseFileSearchToolCall['results']> | null;
 

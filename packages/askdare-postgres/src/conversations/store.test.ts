@@ -58,13 +58,22 @@ describe('postgresConversations without a database', () => {
     ]);
   });
 
-  it('answers IDs it never issues without asking the database', async () => {
+  it('answers IDs a resume token refuses without asking the database', async () => {
     const store = postgresConversations({ url: 'postgres://127.0.0.1:1/askdare' });
-    expect(await store.info('conv_123')).toBe(undefined);
+    expect(await store.info('conv 123')).toBe(undefined);
     expect(await store.delete("'; drop table askdare_conversations; --")).toEqual({ fileIds: [] });
-    await expect(store.context('conv_123')).rejects.toThrow('does not exist');
-    await expect(store.page('conv_123')).rejects.toThrow('does not exist');
-    await expect(store.append('conv_123', [user('hi')])).rejects.toThrow('does not exist');
+    await expect(store.context('conv 123')).rejects.toThrow('does not exist');
+    await expect(store.page('conv 123')).rejects.toThrow('does not exist');
+    await expect(store.append('conv 123', [user('hi')])).rejects.toThrow('does not exist');
+    const imported = {
+      id: '-conv',
+      ...OWNER,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      items: [user('hi')],
+    };
+    await expect(store.import(imported)).rejects.toThrow('needs an ID');
+    await expect(store.imported({ after: 'conv_123' })).rejects.toThrow('Invalid cursor');
   });
 });
 
@@ -286,6 +295,44 @@ describe.skipIf(!TEST_DATABASE_URL)('postgresConversations against Postgres', ()
     expect(await conversations.delete(unknown)).toEqual({ fileIds: [] });
   });
 
+  it('pages the original IDs of imported conversations, and no created one', async () => {
+    const conversations = store();
+    const created = await conversations.create(OWNER);
+    const originals = Array.from(
+      { length: 5 },
+      (_, n) => `conv_paged_${n}_${crypto.randomUUID().replaceAll('-', '')}`,
+    );
+    for (const id of originals) {
+      await conversations.import({
+        id,
+        ...OWNER,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        items: [user(`moved ${id}`)],
+      });
+    }
+    try {
+      const seen: string[] = [];
+      let after: string | undefined;
+      let pages = 0;
+      do {
+        const page = await conversations.imported({ limit: 2, ...(after ? { after } : {}) });
+        expect(page.ids.length <= 2).toBe(true);
+        seen.push(...page.ids);
+        after = page.next;
+        pages += 1;
+      } while (after !== undefined && pages < 10);
+      expect(pages).toBe(3);
+      expect([...seen].sort()).toEqual([...originals].sort());
+      expect(seen).not.toContain(created);
+      const all = await conversations.imported({ limit: 1_000 });
+      expect(all.next).toBeUndefined();
+      expect([...all.ids].sort()).toEqual([...originals].sort());
+    } finally {
+      for (const id of [created, ...originals]) await conversations.delete(id);
+    }
+  });
+
   it('honours an aborted signal before touching the database', async () => {
     const signal = AbortSignal.abort();
     await expect(store().create(OWNER, signal)).rejects.toThrow();
@@ -296,7 +343,7 @@ describe.skipIf(!TEST_DATABASE_URL)('postgresConversations against Postgres', ()
   describe('diagnose', () => {
     it('reports the schema version after migrate', async () => {
       expect(await store().diagnose()).toEqual([
-        { status: 'ok', title: 'Postgres conversation store: schema version 2.' },
+        { status: 'ok', title: 'Postgres conversation store: schema version 3.' },
       ]);
     });
 

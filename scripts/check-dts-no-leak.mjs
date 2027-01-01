@@ -1,11 +1,15 @@
-// Fails when published type declarations reference `openai` or `next` (ADR-0002), or the private
-// `@boldare/askdare-client` that the adapters bundle and never publish (ADR-0043, decision 2).
+// Fails when published type declarations reference `openai` or `next` (ADR-0002), Anthropic's
+// `@anthropic-ai/sdk` (ADR-0047, decision 1), or the private `@boldare/askdare-client` that the
+// adapters bundle and never publish (ADR-0043, decision 2).
 // Usage: node scripts/check-dts-no-leak.mjs <dist-dir>
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const IMPORT = String.raw`(?:from\s+|import\s*\(\s*|require\s*\(\s*)`;
-const FORBIDDEN = new RegExp(`${IMPORT}['"](openai|next)(?:\\/[^'"]*)?['"]`, 'g');
+const FORBIDDEN = new RegExp(
+  `${IMPORT}['"](openai|next|@anthropic-ai\\/sdk)(?:\\/[^'"]*)?['"]`,
+  'g',
+);
 const PRIVATE = new RegExp(`${IMPORT}['"](@boldare\\/askdare-client)(?:\\/[^'"]*)?['"]`, 'g');
 
 async function* declarationFiles(dir) {
@@ -41,7 +45,9 @@ if (checked === 0) {
   process.exit(1);
 }
 if (leaks.length > 0) {
-  console.error('Published types must not reference openai or next (ADR-0002):');
+  console.error(
+    'Published types must not reference openai or next (ADR-0002), or @anthropic-ai/sdk (ADR-0047):',
+  );
   for (const leak of leaks) console.error(`  ${leak}`);
 }
 if (privates.length > 0) {

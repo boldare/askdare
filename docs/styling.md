@@ -34,6 +34,7 @@ defineBot({
 - **Bold words.** In a greeting, `**words**` are shown in bold. Aura uses this for its two-weight headline.
 - **Texts.** Every text has a key; `texts` overrides any of them. `title`, `greeting`, `placeholder` and `launcherLabel` are shortcuts for `header.title`, `welcome.greeting`, `composer.placeholder` and `launcher.label`, and a configured text is used in every language. The full list, with plurals and how to add a language, is in [Texts](texts.md); the keys are public API.
 - **Disclosure.** By default the chat says, under the message field, that the visitor is talking to an AI (EU AI Act, art. 50). Add `privacyUrl` for a link to your privacy policy. `disclosure: false` hides it; only do that when your page already says so.
+- **Times.** By default a live chat's messages show when they were written, from the request on: a small time under each group and a separator per day. `times` sets where and how, such as `times: 'all'` for every message or `times: false` for none. The options are in [Configuration](configuration.md#widget), and how they look in [Message times](#message-times).
 
 ## 2. Your own CSS
 
@@ -66,7 +67,7 @@ A full example is the demo site's BLDR theme, in Boldare's style: `defineTheme` 
 
 The launcher's short variables on your page (`--a`, `--o` and the like) are internal too.
 
-**Parts** (`[data-ask-part="…"]`, public API): `panel`, `header`, `identity`, `identity-text`, `title`, `subtitle`, `actions`, `new-conversation`, `close`, `avatar`, `orb`, `messages`, `announcement` (visually hidden: it tells screen readers that an answer finished, that a person replied or a live chat changed, or that earlier messages loaded), `load-earlier` (at the top of a long conversation), `welcome`, `greeting`, `starters`, `starter`, `persona`, `persona-name`, `presence`, `intro`, `intro-card`, `message`, `message-body`, `author` (who wrote a person's message in a [live chat](handoff.md#live-chat): their name, or `handoff.person`), `bubble`, `notice` (a line across the conversation when a live chat changes, after the message it followed: muted text between two hairlines of `--ask-color-border`) and its `notice-time`, `image-alt`, `typing`, `citations`, `citation`, `attachments-note`, the rating of an answer: `feedback`, `feedback-button`, `feedback-comment`, `feedback-comment-input`, `feedback-comment-actions`, `feedback-skip`, `feedback-send`, the options under the latest answer: `replies`, `reply`, the cards of an answer's tools: `tool-results`, `tool-result`, a tool call to approve under an answer: `tool-approval` (its first `p` is the summary, a `[role="status"]` the outcome once answered), `approve`, `decline`, then `status`, the human check (`human-check`, for a bot with `security.humanVerifier`), `error`, `composer`, `composer-box`, `input`, `attach`, `voice`, `send`, `attachments`, `message-attachments`, `attachment`, `attachment-preview`, `attachment-badge`, `attachment-name`, `attachment-status`, `attachment-remove`, `recorder`, `recorder-level`, `recorder-label`, `recorder-time`, `recorder-cancel`, `recorder-done`, `send-label` (shown by Aura), `disclosure`, and the question before a new conversation: `confirm-backdrop`, `confirm`, `confirm-icon`, `confirm-text`, `confirm-actions`, `confirm-cancel`, `confirm-accept`.
+**Parts** (`[data-ask-part="…"]`, public API): `panel`, `header`, `identity`, `identity-text`, `title`, `subtitle`, `actions`, `new-conversation`, `close`, `avatar`, `orb`, `messages`, `announcement` (visually hidden: it tells screen readers that an answer finished, that a person replied or a live chat changed, or that earlier messages loaded), `load-earlier` (at the top of a long conversation), `welcome`, `greeting`, `starters`, `starter`, `persona`, `persona-name`, `presence`, `intro`, `intro-card`, `message`, `message-body`, `author` (who wrote a person's message in a [live chat](handoff.md#live-chat): their name, or `handoff.person`), `bubble`, `notice` (a line across the conversation when a live chat changes, after the message it followed: muted text between two hairlines of `--ask-color-border`) and its `notice-time`, [message times](#message-times): `message-time` (a `<time>` under a message, outside its bubble), `day` (a separator above a day's first message) and its `day-label`, `image-alt`, `typing`, `citations`, `citation`, `attachments-note`, the rating of an answer: `feedback`, `feedback-button`, `feedback-comment`, `feedback-comment-input`, `feedback-comment-actions`, `feedback-skip`, `feedback-send`, the options under the latest answer: `replies`, `reply`, the cards of an answer's tools: `tool-results`, `tool-result`, a handoff to a person: `handoff` (the "Talk to a person" button), `handoff-status` (with `data-state`) and `handoff-link` (the site's link while nobody is available, on its own line after the status or a form for a message), a tool call to approve under an answer: `tool-approval` (its first `p` is the summary, a `[role="status"]` the outcome once answered), `approve`, `decline`, then `status`, the human check (`human-check`, for a bot with `security.humanVerifier`), `error`, `composer`, `composer-box`, `input`, `attach`, `voice`, `send`, `attachments`, `message-attachments`, `attachment`, `attachment-preview`, `attachment-badge`, `attachment-name`, `attachment-status`, `attachment-remove`, `recorder`, `recorder-level`, `recorder-label`, `recorder-time`, `recorder-cancel`, `recorder-done`, `send-label` (shown by Aura), `disclosure`, and the question before a new conversation: `confirm-backdrop`, `confirm`, `confirm-icon`, `confirm-text`, `confirm-actions`, `confirm-cancel`, `confirm-accept`.
 
 `identity-text` holds the title and subtitle in the header. `image-alt` stands in for an image in a reply: the chat never loads images that the model writes, so it shows their alt text in brackets.
 
@@ -91,6 +92,9 @@ The launcher's short variables on your page (`--a`, `--o` and the like) are inte
 | `avatar` | `data-kind` | `orb`, `icon`, `initials`, `image` |
 | `avatar` | `data-author` | `person` next to a person's message in a live chat: their picture, their initials on a tint of `--ask-color-accent`, or a person icon; absent on the assistant's |
 | `notice` | `data-state` | `waiting`, `live`, `ended`, `missed` |
+| `message-time` | `data-full` | The full date and time, as the default look shows it on hover and focus |
+| `message-time` | `data-dismissed` | In the default look, after Escape hid the full date, until the pointer and the focus leave the time |
+| `message-time` | `data-hover` | Present with `times: { messages: 'hover' }`: the default look shows the time only while its message is pointed at or focused |
 | `disclosure` | `data-state` | `live` while a person writes in a live chat, when it says `handoff.live` with a green dot |
 | `avatar` | `data-size` | `small` in the header, next to the assistant's messages and in the `intro` welcome; `large` in the `hero` and `persona` welcome |
 | `welcome` | `data-layout` | `hero`, `persona`, `intro` |
@@ -116,6 +120,44 @@ On a phone, a labelled launcher can cover the page's text. To show only the orb 
   [data-askdare]::part(launcher) { padding: 0 6px; }
 }
 ```
+
+### Message times
+
+Times ([ADR-0058](adr/0058-message-times.md)) are small text in `--ask-color-muted` under a message, on its side, and a day's separator is its label between hairlines of `--ask-color-border`. "Today" and "Yesterday" come from the browser, in the visitor's language. A time holds the full date and time for screen readers, and the default look shows it on hover, focus or a tap, until Escape. Nothing about times is announced. Three recipes on the public parts and tokens:
+
+```ts
+// Times inside the bubble, in its bottom corner, under every message.
+widget: {
+  times: { messages: 'each' },
+  css: `
+    [data-ask-part="message-body"]:has([data-ask-part="message-time"]) > [data-ask-part="bubble"] {
+      padding-bottom: 26px;
+    }
+    [data-ask-part="message-time"] { margin-top: -30px; padding-inline: 14px; }
+    [data-ask-part="message"][data-role="user"] [data-ask-part="message-time"] {
+      color: var(--ask-color-on-user-bubble);
+    }
+  `,
+}
+```
+
+```ts
+// Times beside the message, at its end, as some chat apps show them.
+widget: {
+  css: `
+    [data-ask-part="message"] { position: relative; }
+    [data-ask-part="message-time"] { position: absolute; inset-inline-start: 100%; bottom: 0; margin-inline-start: 8px; }
+    [data-ask-part="message"][data-role="user"] [data-ask-part="message-time"] { inset-inline: auto 100%; margin-inline: 0 8px; }
+  `,
+}
+```
+
+```ts
+// Only the separators between days, with no time under messages.
+widget: { times: { show: 'all', messages: false } }
+```
+
+The first recipe suits messages whose time comes right after the bubble, so answers with sources or cards need a rule of their own. Check it against each look you use: the time must keep its contrast on the bubble's color.
 
 ### Brand fonts
 

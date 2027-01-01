@@ -90,7 +90,7 @@ The widget's look: header, conversation, message field, attachments, dictation a
 | `colorScheme` | the bot's | `'light'`, `'dark'` or `'auto'`, for example to follow your site's dark mode switch. |
 | `theme` | `'default'` | One of the bot's [looks](themes.md#several-looks-for-one-bot) by name. See [Switching looks](#switching-looks). |
 | `onClose` | | Shows a close button. Escape, pressed in the chat, calls it too. |
-| `components` | | Replaces `Header`, `Welcome`, `Message` or `Footer`. |
+| `components` | | Replaces `Header`, `Welcome`, `Message` or `Footer`. A `Message` of yours shows [times](#message-times) only when it renders `MessageTime` and `Day`. |
 
 A replacement takes no props. It reads what it needs with the hooks:
 
@@ -154,10 +154,11 @@ function Bubble() {
       <Chat.ToolResults />
       <Chat.MessageFiles />
       <Chat.Citations />
-      <Chat.HandoffStatus />
+      <Chat.MessageTime />
       {message.forms?.map((form) => (
         <Chat.Form key={form.callId} form={form} />
       ))}
+      <Chat.HandoffStatus />
       <Chat.FeedbackButton rating="up">👍</Chat.FeedbackButton>
       <Chat.FeedbackButton rating="down">👎</Chat.FeedbackButton>
       <Chat.QuickReplies />
@@ -173,6 +174,7 @@ export function PlainChat({ config }: { config: Chat.ChatConfig }) {
         <Chat.Messages>
           <Chat.LoadEarlier />
           <Chat.MessageList>
+            <Chat.Day />
             <Bubble />
             <Chat.MessageNotices />
           </Chat.MessageList>
@@ -202,20 +204,22 @@ Without `Theme` and `DefaultChat`, no stylesheet of the chat loads: the look is 
 | --- | --- | --- |
 | `Theme` | `div` | Sets the bot's tokens (`--ask-*`) and theme variants for everything inside, and loads the theme and its fonts. Takes `colorScheme` and `theme` ([Switching looks](#switching-looks)). |
 | `Panel` | `section` | The chat's frame, a region named after the bot. Files dropped on it are attached. |
-| `Messages` | `div` | The conversation, a `log` that follows the latest message. Next to it, a visually hidden `status` (`data-ask-part="announcement"`) announces each finished answer once to screen readers, and each reply of a person in a live chat with who wrote it. When older messages load above, it keeps what the visitor was reading in place and announces them. |
+| `Messages` | `div` | The conversation, a `log` that follows the latest message. Next to it, a visually hidden `status` (`data-ask-part="announcement"`) announces each finished answer once to screen readers, each reply of a person in a live chat with who wrote it, and the offer the chat puts in after a live chat nobody joined, with the words it shows first: the site's message, else the form's title or the default text. When older messages load above, it keeps what the visitor was reading in place and announces them. |
 | `LoadEarlier` | `button` | Loads the older messages of a long conversation, a page at a time, at the top of `Messages`. It shows while there are any (`state.earlier`) and also loads them when the visitor scrolls up to it. While a page loads it says so, keeps focus and has `aria-disabled` and `data-loading`. Focus stays on it, in view, with the older messages under it; when the start is reached and it goes away, the oldest message takes focus. Children replace its label. See [Long conversations](#long-conversations). |
-| `MessageList` | none | Renders its children once per message. |
+| `MessageList` | none | Renders its children once per message, and places the times of `MessageTime` and `Day` over the messages it shows. |
 | `Message` | `div` | One message, with `data-role` and `data-status`, and `data-author="person"` on a person's message in a live chat. An answer the model wrote (`message.ai`) has `ai-disclosure="ai-autonomous"`, for software ([Compliance](compliance.md#marking-of-generated-content)); set it yourself in markup without `Message`. |
 | `MessageAuthor` | `span` | Who wrote a person's message in a [live chat](handoff.md#live-chat) (`author`): their name when the bot shows names, else `handoff.person` ("Team"). Renders nothing on other messages. |
 | `MessageText` | `div` | The text: the visitor's as typed, an answer as Markdown, typing dots before the first word. |
 | `Markdown` | none | Renders a `text` as the chat renders answers. |
 | `Citations` | `ol` | The answer's sources. |
+| `MessageTime` | `time` | When the message was written (`message-time`), where the bot's `widget.times` puts a time: the short time, and the full date and time for screen readers inside the same `time`, hidden by an inline style. It takes the focus, and has `data-hover` with `messages: 'hover'`. A function child replaces the short time. Place it inside `MessageList`, outside `MessageText`. See [Message times](#message-times). |
+| `Day` | `p` | A separator above a day's first message (`day`, with its label in `day-label`): "Today", "Yesterday" or the date, from the browser in the visitor's language. A function child replaces the label. Place it inside `MessageList`, before the message. |
 | `ToolApproval` | `div` | A tool call the answer asks the visitor to approve (`tool-approval`, `data-state`), a group labelled by the call's summary, with Approve (`approve`) and Decline (`decline`). See [Approving a tool call](#approving-a-tool-call). |
 | `ToolResults` | `div` | The answer's tool cards (`tool-result`, with `data-ask-tool`), each drawn by the component `Root`'s `toolRenderers` has for its tool, in call order. See [Tool cards](#tool-cards). |
 | `Link` | `a` or `span` | A link for a URL from a tool's payload, checked as links in answers are: only `https`, `http` and `mailto`, opened in a new tab. Any other URL renders the text alone. |
 | `MessageFiles` | `ul` or `p` | The files sent with a message. |
-| `HandoffButton` | `button` | "Talk to a person" (`handoff.button`; children replace it): asks for a person for the latest answer. Renders nothing for a bot without handoff or with `button: false`, before the first answer, and while a person is asked or writing in a live chat. While a turn runs or a handoff is under way it has `aria-disabled`, so it keeps focus. See [Handoff and forms](#handoff-and-forms). |
-| `HandoffStatus` | `p` | Where a one-way handoff for this answer stands, as plain text (`data-state`): "Connecting you…", then its outcome. A polite `status`. Renders nothing when the handoff has a form, which says it instead, and for a live chat's states, which `MessageNotices` shows. |
+| `HandoffButton` | `button` | "Talk to a person" (`handoff.button`; children replace it): asks for a person for the latest answer. Renders nothing for a bot without handoff or with `button: false`, before the first answer, while a person is asked or writing in a live chat, and while the server says nobody is offered (`handoff.unavailable.hide`). For such a bot it first shows with an answer that offers a person. If it had focus when it went, the message field gets it. While a turn runs, a request is under way or the handoff's form is being sent, it has `aria-disabled`, so it keeps focus. While that form is open, a press brings the visitor to its first field. See [Handoff and forms](#handoff-and-forms). |
+| `HandoffStatus` | `p`, then `a` | Where a one-way handoff for this answer stands, as plain text (`data-state`): "Connecting you…", then its outcome, or the site's message while nobody is available. A polite `status`. The site's link follows it as an `a` (`handoff-link`) outside the `status`, opened in a new tab without a referrer, and only when its URL passes the protocol's check again. When the handoff has a form, which says its outcome instead, only the link renders. Renders nothing for a live chat's states, which `MessageNotices` shows. |
 | `MessageNotices` | `p` each | The changes of a [live chat](handoff.md#live-chat) that came after this message: one line each (`notice`, with `data-state` `waiting`, `live`, `ended` or `missed`), such as "Anna joined the chat.", with its time in a `time` (`notice-time`). Place it inside `MessageList`, after the message, not inside it. Screen readers hear new lines through `Messages`' announcement, so the lines are plain paragraphs. Renders nothing on other messages. |
 | `Form` | `form` | One of the answer's forms (`useMessage().forms`), drawn from its description in the bot's configuration. See [Handoff and forms](#handoff-and-forms). |
 | `FeedbackButton` | `button` | Rates the answer; takes `rating="up"` or `"down"`. See [Answer ratings](feedback.md). |
@@ -235,6 +239,18 @@ Without `Theme` and `DefaultChat`, no stylesheet of the chat loads: the look is 
 Primitives that have nothing to show render nothing, so you can place them without conditions.
 
 **Never render an answer as HTML.** Model output can be steered by whatever the model reads. `MessageText` and `Markdown` turn it into elements without ever producing HTML, allow only `http`, `https` and `mailto` links, and never load images. If you render `message.text` yourself, render it as text.
+
+### Message times
+
+`MessageTime` and `Day` show times where the bot's `widget.times` puts them ([Configuration](configuration.md#widget)), by default on a live chat's messages only. Each takes a function of the message's time, in epoch milliseconds, for its content. A function child of `MessageTime` replaces only what the eye sees: the full date stays inside the `time` for screen readers. Nothing about times is announced.
+
+```tsx
+const ago = (at: number) => `${Math.round((Date.now() - at) / 60_000)} min ago`;
+
+<Chat.MessageTime>{ago}</Chat.MessageTime>
+```
+
+The chat sets no timer, and an earlier message doesn't render again when a new one arrives. For a label that keeps up, render `MessageTime` from a component of yours that renders again on a timer of its own.
 
 ### Tool cards
 
@@ -281,13 +297,13 @@ export function Help({ config }: { config: Chat.ChatConfig }) {
 
 ### Handoff and forms
 
-A bot with `handoff` lets visitors ask for a person, and a bot with `forms` can show a form under an answer ([ADR-0030](adr/0030-handoff.md), [ADR-0031](adr/0031-forms-and-leads.md)). `DefaultChat` puts "Talk to a person" in its header and the forms and the handoff's status under the answer. In your own markup, place `HandoffButton` where visitors look for help, and `HandoffStatus` and one `Form` per form inside `MessageList`, as in the example above. With [live chat](handoff.md#live-chat), add `MessageAuthor` to each message and `MessageNotices` after it: the chat reads the person's replies and sends the visitor's messages to them by itself, so `actions.send()` needs no change. `useMessage()` has `author: 'person'` and maybe `name` and `avatar` (an `https:` URL) on their messages, and `notices` (`ChatNotice`: `state`, `at` in epoch milliseconds, maybe `name`) on the message a change came after. Show an `avatar` only as an `img` with `referrerPolicy="no-referrer"`, and fall back to initials when it fails to load, as the default look does.
+A bot with `handoff` lets visitors ask for a person, and a bot with `forms` can show a form under an answer ([ADR-0030](adr/0030-handoff.md), [ADR-0031](adr/0031-forms-and-leads.md)). `DefaultChat` puts "Talk to a person" in its header and the forms, then the handoff's status and link, under the answer. In your own markup, place `HandoffButton` where visitors look for help, and one `Form` per form, then `HandoffStatus`, inside `MessageList`, as in the example above. So the site's link follows a form for a message. With [live chat](handoff.md#live-chat), add `MessageAuthor` to each message and `MessageNotices` after it: the chat reads the person's replies and sends the visitor's messages to them by itself, so `actions.send()` needs no change. `useMessage()` has `author: 'person'` and maybe `name` and `avatar` (an `https:` URL) on their messages, and `notices` (`ChatNotice`: `state`, `at` in epoch milliseconds, maybe `name`) on the message a change came after. Show an `avatar` only as an `img` with `referrerPolicy="no-referrer"`, and fall back to initials when it fails to load, as the default look does.
 
 - **`Form`** renders a `form` named by its title, then a `form-field` per field with a visible `label`. Optional fields say so (`form.optional`). A `select` starts with `form.choose`; a `consent` field is a checkbox, followed by a link to the bot's privacy policy when `widget.disclosure` has one. Every text is plain text. Email and phone fields tell the browser what to fill in (`autocomplete`), and so do fields named `name`, `company` and `organization`.
 - **Errors.** Sending checks the values by hand first, as the server does (required, email, phone, length, option), then the server checks them again. Each error is a `form-error` tied to its field with `aria-describedby`, the field has `aria-invalid`, and the first field with an error gets focus. Typing into a field clears its error. A failure of the whole form, such as a lost connection, is a `form-error` with `role="alert"`, and the values stay to try again.
 - **Once sent,** the form becomes its `form-done` text, a `status`: the form's `done` (or `form.done`), or for a handoff's form the handoff's outcome, which names the email address the visitor gave (`handoff.sentTo`). A form whose handle is no longer valid says so (`form.expired`). If the visitor had just sent it, focus moves to that text, since the button it was on is gone.
-- **Purposes.** `form.purpose` is `lead`, `handoff` (contact details for a person) or `message` (a message left while nobody is available, titled `handoff.unavailableTitle`). `data-purpose` on the `form` has it, and `data-ask-form` the form's name.
-- **Parts:** `handoff` (the button), `handoff-status` (with `data-state`), `notice` (with `data-state`) and `notice-time`, `form`, `form-title`, `form-field` (with `data-type`), `form-optional`, `form-error`, `form-submit` (with `aria-disabled` while it sends) and `form-done` (with `data-state`).
+- **Purposes.** `form.purpose` is `lead`, `handoff` (contact details for a person) or `message` (a message left while nobody is available, titled with the site's message when there is one, else `handoff.unavailableTitle`). `data-purpose` on the `form` has it, and `data-ask-form` the form's name.
+- **Parts:** `handoff` (the button), `handoff-status` (with `data-state`), `handoff-link` (the site's link while nobody is available), `notice` (with `data-state`) and `notice-time`, `form`, `form-title`, `form-field` (with `data-type`), `form-optional`, `form-error`, `form-submit` (with `aria-disabled` while it sends) and `form-done` (with `data-state`).
 - **Your own form.** `useChat()` has everything `Form` uses: the forms under each message (`message.forms`: `callId`, `name`, `purpose`, `state`, `handle`, and the server's `errors` by field as text keys), their descriptions in `bot.forms`, and `actions.submitForm(handle, values)`. Look the error keys up with `t`; a key your chat doesn't know is a generic error (`error.form.invalid`).
 
 ```tsx
@@ -383,12 +399,13 @@ function Earlier() {
 | --- | --- |
 | `phase` | `'starting'` on the server and until the chat knows the visitor, `'loading'` while a stored conversation loads, then `'ready'`. |
 | `busy` | A turn is under way. |
-| `messages` | Each with `id`, `role`, `text`, `status` (`'streaming'`, `'done'`, `'error'`), `citations`, `files`, `feedback`, `replies` (the options the answer offers, plain text), `handoff` (the state of a handoff after this answer: `'requested'`, `'sent'`, `'saved'`, `'unavailable'`, `'failed'` or `'limited'`), `forms` (the forms under it, see [Handoff and forms](#handoff-and-forms)) and `approval` (a tool call it asks the visitor to approve, see [Approving a tool call](#approving-a-tool-call)). |
+| `messages` | Each with `id`, `role`, `text`, `status` (`'streaming'`, `'done'`, `'error'`), `at` (when it was written, in epoch milliseconds: the conversation store's time, or this page's clock for a message of this visit until the history has one, absent when the store doesn't know), `citations`, `files`, `feedback`, `replies` (the options the answer offers, plain text), `handoff` (the state of a handoff after this answer: `'requested'`, `'sent'`, `'saved'`, `'unavailable'`, `'failed'` or `'limited'`), `handoffMessage` and `handoffLink` (the site's words and link for that handoff while nobody was available, plain text, in the language they were sent in), `forms` (the forms under it, see [Handoff and forms](#handoff-and-forms)) and `approval` (a tool call it asks the visitor to approve, see [Approving a tool call](#approving-a-tool-call)). |
 | `earlier` | Older messages of a stored conversation: `'more'` (load them with `loadEarlier()`), `'loading'`, or `'none'` once the start shows, or without a stored conversation. |
 | `draft`, `files` | The message field's text and the files picked for the next message. |
 | `error`, `activity` | The latest problem, and what the assistant is doing before it writes, or "Reconnecting…" (`status.reconnecting`) while an answer whose connection dropped resumes. |
 | `dictation`, `elapsed`, `canDictate` | The dictation: `'idle'`, `'recording'` or `'transcribing'`, its seconds, and whether this browser can record. |
 | `ratings`, `commenting` | The visitor's ratings by `message.feedback.key`, and the answer the chat asks about after a 👎. |
+| `handoffOffered` | Whether a person is offered, as the server last said with an answer or the latest history page, for a bot with `handoff.unavailable.hide`. `undefined` until it says, and again after a new conversation or a sign-in. |
 
 | `actions` | Meaning |
 | --- | --- |
@@ -399,7 +416,7 @@ function Earlier() {
 | `newConversation()` | Deletes the conversation and starts with an empty chat. |
 | `loadEarlier()` | Loads the page of older messages before the oldest shown and puts it above, while `earlier` is `'more'`. |
 | `rate(messageId, rating, comment?)`, `dismissComment()` | Ratings: `'up'`, `'down'`, or `null` to take one back. |
-| `handoff()` | Asks for a person for the latest answer (the bot's `handoff`); its `handoff` is `'requested'` until the outcome, or until its form is sent. |
+| `handoff()` | Asks for a person for the latest answer (the bot's `handoff`); its `handoff` is `'requested'` until the outcome, or until its form is sent. While nobody is available, the answer may get the site's `handoffMessage` and `handoffLink`. While the newest handoff form is open, it moves focus to that form's first field and sends nothing. It asks the server also while `handoffOffered` is `false`, since the server decides every press. |
 | `submitForm(handle, values)` | Sends a form's values, by field name: text, or `true`/`false` for a `consent` field. The form's `state` goes `'submitting'`, then `'sent'`, back to `'open'` with `errors` or `error`, or `'expired'`. |
 | `approve(handle, approve)` | Answers a `pending` approval card: `true` approves the call, `false` declines it. The card shows the answer at once, and the bot writes its next answer. Does nothing while a turn runs; a card the server no longer takes becomes `'expired'`. |
 | `focus()` | Moves keyboard focus to the message field. |

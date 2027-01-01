@@ -20,6 +20,14 @@ const STATES = [
   'live-waiting',
   'live',
   'live-ended',
+  'times',
+  'live-missed-form',
+  'live-missed-message',
+  'handoff-message',
+  'handoff-message-link',
+  'handoff-form-message',
+  'handoff-link',
+  'handoff-hidden',
 ];
 const WIDTHS = { panel: 400, mobile: 360 } as const;
 

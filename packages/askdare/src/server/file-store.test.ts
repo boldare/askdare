@@ -74,6 +74,7 @@ const gateway: ModelGateway = {
 function handlerWith(files: FileStore | undefined) {
   const conversations = memoryConversations();
   const handler = createRequestHandler({
+    openaiFiles: () => gateway,
     bots: [bot],
     basePath: '/api/chat',
     assets,
@@ -212,6 +213,7 @@ describe('a handler with a file store', () => {
     const errors: string[] = [];
     const conversations = memoryConversations();
     const handler = createRequestHandler({
+      openaiFiles: () => gateway,
       bots: [bot],
       basePath: '/api/chat',
       assets,

@@ -83,6 +83,19 @@ export function clientLeft(request: Request, error: unknown): boolean {
   );
 }
 
+/** An error's type, code or field, unless it isn't the plain name it should be. */
+export const plainName = (value: string | undefined): string | undefined =>
+  value !== undefined && /^[\w.:-]{1,64}$/.test(value) ? value : undefined;
+
+/** The conversation outgrew the model's context window: only a new conversation helps. */
+export function conversationTooLong(cause: Error): AskdareError {
+  return new AskdareError('invalid_input', {
+    message: 'This conversation is too long. Please start a new one.',
+    key: 'error.conversationTooLong',
+    cause,
+  });
+}
+
 /** Normalizes anything thrown into a {@link AskdareError} without exposing its details. */
 export function toAskdareError(error: unknown): AskdareError {
   return error instanceof AskdareError

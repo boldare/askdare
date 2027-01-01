@@ -10,6 +10,8 @@ import type {
   AdminTranscriptRecord,
   AdminTurnRecord,
 } from '../admin/port';
+import { liveChatsContract } from './admin-live-chats-contract';
+import { liveSettingsContract } from './admin-live-settings-contract';
 import type { ContractRunner } from './runner';
 
 export interface AdminStoreContractOptions extends ContractRunner {
@@ -73,6 +75,11 @@ async function all<T>(read: (cursor?: string) => Promise<AdminPage<T>>): Promise
  * when it ends, also when it fails: its conversations with `deleteConversation`, its daily rows
  * with `sweep`. Since `sweep` removes everything before a day, don't run the suite in parallel with
  * itself against one database.
+ *
+ * A store with `liveChats` is checked against the rules of the list of live chats too (ADR-0055).
+ * Their entries go with their conversations. The marks those deletes leave expire within an hour.
+ * A store with `liveSettings` is checked against their rules too (ADR-0057). Nothing deletes
+ * settings, so each test writes them under bots of its own, and they stay.
  */
 export function adminStoreContract(
   name: string,
@@ -187,10 +194,15 @@ export function adminStoreContract(
     );
   };
 
-  /** A day's row of a bot and model, its web searches read as 0 when the store returns none. */
+  /**
+   * A day's row of a bot and model, its web searches and fallback turns read as 0 when the store
+   * returns none.
+   */
   const turnRow = (rows: readonly AdminDayRow[], d: string, bot: string, model: string) => {
     const row = rows.find((row) => row.day === d && row.bot === bot && row.model === model);
-    return row ? { ...row, webSearchCalls: row.webSearchCalls ?? 0 } : undefined;
+    return row
+      ? { ...row, webSearchCalls: row.webSearchCalls ?? 0, fallbackTurns: row.fallbackTurns ?? 0 }
+      : undefined;
   };
   const botRow = (rows: readonly AdminBotDayRow[], d: string, bot: string) =>
     rows.find((row) => row.day === d && row.bot === bot);
@@ -242,6 +254,7 @@ export function adminStoreContract(
           reasoningTokens: 17,
         },
         webSearchCalls: 0,
+        fallbackTurns: 0,
       });
       expect(turnRow(turns, day(1), support, 'contract-other')?.failed).toBe(1);
       expect(turnRow(turns, day(2), support, 'contract-model')?.turns).toBe(1);
@@ -280,6 +293,138 @@ export function adminStoreContract(
       expect([searched?.turns, searched?.webSearchCalls]).toEqual([3, 5]);
       expect(turnRow(turns, day(5), support, 'contract-other')?.webSearchCalls).toBe(1);
       expect(turnRow(turns, day(6), support, 'contract-model')?.webSearchCalls).toBe(0);
+    });
+
+    test("adds each model's part of a turn to its own row, counting the turn once", async ({
+      store,
+      bot,
+      conversation,
+      turn,
+    }) => {
+      const support = bot();
+      const a = conversation();
+      // A model that declined, then the one that answered: 100 and 30 tokens between them.
+      const declined = usage(60, 10);
+      const answered = usage(40, 20);
+      const split = [
+        { model: 'contract-declined', usage: declined },
+        // Without tokens: no row.
+        { model: 'contract-silent', usage: usage(0, 0) },
+        { model: 'contract-answered', usage: answered },
+      ];
+      const record = turn(a, {
+        bot: support,
+        at: at(7, 1),
+        model: 'contract-answered',
+        usage: usage(100, 30),
+        usageByModel: split,
+        unanswered: true,
+        newConversation: true,
+      });
+      await store.recordTurn(record);
+      // The same turn again adds nothing.
+      await store.recordTurn(record);
+      const row = (model: string, fields: Partial<AdminDayRow>) => ({
+        day: day(7),
+        bot: support,
+        version: 'default',
+        model,
+        turns: 0,
+        failed: 0,
+        unanswered: 0,
+        webSearchCalls: 0,
+        fallbackTurns: 0,
+        ...fields,
+      });
+      const { turns } = await store.days({ from: day(7), to: day(7), bot: support });
+      expect(versioned(turnRow(turns, day(7), support, 'contract-answered'))).toEqual(
+        row('contract-answered', { turns: 1, unanswered: 1, usage: answered }),
+      );
+      expect(versioned(turnRow(turns, day(7), support, 'contract-declined'))).toEqual(
+        row('contract-declined', { usage: declined }),
+      );
+      expect(turns.length).toBe(2);
+    });
+
+    test('counts all of a turn under its model when its split is not one to use', async ({
+      store,
+      bot,
+      conversation,
+      turn,
+    }) => {
+      const support = bot();
+      const a = conversation();
+      const whole = usage(100, 30);
+      // Input and output sum, cached input doesn't: 20 and 20 of 50.
+      const off = [
+        { model: 'contract-declined', usage: { ...usage(60, 10), cachedInputTokens: 20 } },
+        { model: 'contract-answered', usage: usage(40, 20) },
+      ];
+      const one = [{ model: 'contract-declined', usage: whole }];
+      const nine = Array.from({ length: 9 }, (_, index) => ({
+        model: `contract-part-${index}`,
+        usage: index === 0 ? whole : usage(0, 0),
+      }));
+      // Malformed: a part without its counts.
+      const bare = [...off.slice(1), { model: 'contract-declined' }] as unknown as typeof off;
+      for (const [index, usageByModel] of [off, one, nine, bare].entries()) {
+        await store.recordTurn(
+          turn(a, {
+            bot: support,
+            at: at(8 + index, 1),
+            model: 'contract-answered',
+            usage: whole,
+            usageByModel,
+          }),
+        );
+      }
+      const { turns } = await store.days({ from: day(8), to: day(11), bot: support });
+      expect(turns.map((each) => [each.day, each.model, each.turns, each.usage])).toEqual([
+        [day(8), 'contract-answered', 1, whole],
+        [day(9), 'contract-answered', 1, whole],
+        [day(10), 'contract-answered', 1, whole],
+        [day(11), 'contract-answered', 1, whole],
+      ]);
+    });
+
+    test('counts turns that moved to a fallback model in their own row, reading none as 0', async ({
+      store,
+      bot,
+      conversation,
+      turn,
+    }) => {
+      const support = bot();
+      const a = conversation();
+      const b = conversation();
+      // In the row of the model that answered: the fallback's.
+      const moved = { bot: support, model: 'contract-fallback', fallback: true as const };
+      await store.recordTurn(turn(a, { ...moved, at: at(11, 1), newConversation: true }));
+      // A failed one counts too.
+      await store.recordTurn(
+        turn(a, { ...moved, at: at(11, 2), outcome: 'failed', errorCode: 'upstream_error' }),
+      );
+      // Without the field, as core writes a turn that didn't move, and records before 0.10.
+      await store.recordTurn(turn(b, { bot: support, at: at(11, 3), newConversation: true }));
+      // Split by model, it counts in the row of `model` only.
+      await store.recordTurn(
+        turn(b, {
+          ...moved,
+          at: at(12, 1),
+          usage: usage(100, 30),
+          usageByModel: [
+            { model: 'contract-declined', usage: usage(60, 10) },
+            { model: 'contract-fallback', usage: usage(40, 20) },
+          ],
+        }),
+      );
+      // The same turn again adds nothing.
+      await store.recordTurn(turn(a, { ...moved, at: at(11, 1), newConversation: true }));
+      const { turns } = await store.days({ from: day(11), to: day(12), bot: support });
+      const fallen = turnRow(turns, day(11), support, 'contract-fallback');
+      expect([fallen?.turns, fallen?.failed, fallen?.fallbackTurns]).toEqual([2, 1, 2]);
+      expect(turnRow(turns, day(11), support, 'contract-model')?.fallbackTurns).toBe(0);
+      expect(turnRow(turns, day(12), support, 'contract-fallback')?.fallbackTurns).toBe(1);
+      expect(turnRow(turns, day(12), support, 'contract-declined')?.fallbackTurns).toBe(0);
     });
 
     test('sums what the provider charged, and counts the turns the sum may miss', async ({
@@ -1131,5 +1276,8 @@ export function adminStoreContract(
       expect(botRow(swept.bots, day(60), support)?.handoffs.sent).toBe(1);
       expect((await store.transcript(recent)).length).toBe(1);
     });
+
+    liveChatsContract({ describe, expect, test, at, day });
+    liveSettingsContract({ describe, expect, test, at, day });
   });
 }

@@ -89,6 +89,7 @@ let conversationCount = 0;
 /** A handler with its own limits, so the rate-limit test doesn't share counters. */
 const handlerWith = (resume: TurnEventLog | undefined): RequestHandler =>
   createRequestHandler({
+    openaiFiles: () => gateway,
     bots: [bot],
     basePath: '/api/chat',
     assets,

@@ -8,6 +8,9 @@ import { knowledgeDocument } from '../knowledge/document';
 import { fakeEmbedder } from '../knowledge/fake-embedder';
 import { memoryKnowledgeIndex } from '../knowledge/memory-index';
 import type { KnowledgeIndex } from '../knowledge/port';
+import { adapterGateway } from '../model/adapter-gateway';
+import { scriptedAdapter } from '../model/fake-adapter';
+import { adapterOf, modelProvider } from '../model/model-provider';
 import { evalInputs } from '../openai/eval-inputs';
 import { type EvalFingerprint, FINGERPRINT } from '../protocol/eval';
 import { defineTool, type LoadedTool, type Tool } from '../tools/define-tool';
@@ -102,8 +105,7 @@ interface Options {
 
 async function fingerprintsOf(bot: Bot, options: Options = {}): Promise<EvalFingerprint[]> {
   const all = await evalFingerprints({
-    bots: [{ bot, languages: options.languages ?? ['en'] }],
-    gateway: options.gateway ?? gateway(),
+    bots: [{ bot, languages: options.languages ?? ['en'], gateway: options.gateway ?? gateway() }],
     grader: 'grader' in options ? options.grader : GRADER,
     signal: new AbortController().signal,
     report: () => {},
@@ -178,6 +180,25 @@ describe('evalFingerprints', () => {
     );
     expect(values).toHaveLength(2);
     expect(values[0]?.fingerprint).not.toBe(values[1]?.fingerprint);
+  });
+
+  it("changes with a model adapter's ID and version (ADR-0047, decision 1)", async () => {
+    const onAdapter = async (id: string, version: string): Promise<string | undefined> => {
+      const checked = adapterOf(modelProvider(scriptedAdapter([], { id, version })));
+      if (!checked) throw new Error('modelProvider() refused the adapter.');
+      const { evalInputs: inputs } = adapterGateway(checked);
+      if (!inputs) throw new Error('The adapter gateway has no evalInputs.');
+      const values = await fingerprintsOf(createBot(BASE), {
+        gateway: gateway({ evalInputs: inputs }),
+      });
+      return values[0]?.fingerprint;
+    };
+    const first = await onAdapter('acme', '1.0.0');
+    expect(first).toBeDefined();
+    expect(await onAdapter('acme', '1.0.0')).toBe(first);
+    expect(await onAdapter('acme', '1.1.0')).not.toBe(first);
+    expect(await onAdapter('other', '1.0.0')).not.toBe(first);
+    expect(await fingerprint()).not.toBe(first);
   });
 
   it('changes with the model, a model setting and the limits', async () => {
@@ -257,12 +278,12 @@ describe('evalFingerprints', () => {
   it('lists a vector store once for the bots on it', async () => {
     const support = createBot({ ...BASE, knowledge: { vectorStoreId: 'vs_1' } });
     const sales = createBot({ ...BASE, id: 'sales', knowledge: { vectorStoreId: 'vs_1' } });
+    const shared = gateway();
     const all = await evalFingerprints({
       bots: [
-        { bot: support, languages: ['en'] },
-        { bot: sales, languages: ['en'] },
+        { bot: support, languages: ['en'], gateway: shared },
+        { bot: sales, languages: ['en'], gateway: shared },
       ],
-      gateway: gateway(),
       grader: GRADER,
       signal: new AbortController().signal,
       report: () => {},
@@ -372,8 +393,9 @@ describe('evalFingerprints', () => {
       return loaded({ properties: { q: { type: 'string' } } });
     });
     const all = await evalFingerprints({
-      bots: [{ bot: createBot({ ...BASE, tools: [reporting] }), languages: ['en'] }],
-      gateway: gateway(),
+      bots: [
+        { bot: createBot({ ...BASE, tools: [reporting] }), languages: ['en'], gateway: gateway() },
+      ],
       grader: GRADER,
       signal: new AbortController().signal,
       report: (error) => reports.push(error),
@@ -397,8 +419,7 @@ describe('evalFingerprints', () => {
     const bot = createBot({ ...BASE, knowledge: { vectorStoreId: 'vs_1' } });
     await expect(
       evalFingerprints({
-        bots: [{ bot, languages: ['en'] }],
-        gateway: leaving,
+        bots: [{ bot, languages: ['en'], gateway: leaving }],
         grader: GRADER,
         signal: cli.signal,
         report: () => {},

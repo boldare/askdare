@@ -49,13 +49,23 @@ await migrate({ parts: ['conversations', 'admin'] });
 
 `migrate` is idempotent: when the schema is up to date it changes nothing. Concurrent runs wait for each other. Each step runs in a transaction, so a failed one leaves the previous version in place. A database that a newer version of this package migrated makes it stop before changing anything.
 
+**Upgrading from 0.4 (askdare 0.9):** run `migrate` before you deploy, also when you use none of what is new. The migrations of 0.10 only add tables and columns, so the version you run now keeps working while they run. Without them, `postgresAdminStore()` can't delete a conversation or `sweep()` (a visitor's own delete fails too), records no turns and can't read the dashboard. The chat itself goes on. The versions marked "askdare 0.10" below say which part needs which.
+
 Version 2 of `admin` adds [prompt versions](https://askdare.vercel.app/docs/prompt-versions): a `version` column on every admin table, which the daily tables' keys include, and an index for one version's conversation list. Rows written before it read as `default`, the version that answered them, and none are lost. Adding the columns rewrites no table. Rebuilding the daily tables' keys and building the index block admin writes for a moment, which askdare makes after the response, so no answer waits.
 
 Version 3 of `admin` (askdare 0.9) adds web search counts for the dashboard's fees: a `web_search_calls` column on the daily turn table, with a default of 0. It rewrites no table and needs no backfill: the days before read as no searches. Instances still on the previous version keep writing while it runs, and their turns count no searches.
 
 Version 2 of `conversations` adds an index for the compaction lookup. Its build blocks appends to conversations for a moment; on a very large table, build it beforehand with `create index concurrently` ([custom stores](https://askdare.vercel.app/docs/custom-store#the-compaction-lookup)).
 
+Version 3 of `conversations` (askdare 0.10) keeps the original ID of [imported conversations](#imported-conversations): a nullable `source_id` column on `askdare_conversations`, with no default, constraint or index. It rewrites no rows. Until it runs, the store serves everything it did before, and `doctor` reports the schema as behind. Only `import` and `imported()` need it, and they say to run `npx askdare-postgres migrate`.
+
 Version 4 of `admin` (askdare 0.9) adds what the model provider says it charged: the columns `cost_usd`, empty until a turn reports a charge, `cost_turns`, the turns whose whole charge is in it, and `cost_partial_turns`, those that broke off and may have cost more, so the dashboard can say "at least". It rewrites no table and needs no backfill. Migrate before you deploy: until then, this version can't write admin records, though the chat itself goes on. Instances still on the previous version keep writing while it runs, and their turns count as not covered.
+
+Version 5 of `admin` (askdare 0.10) adds the tables of the list of live chats for the admin console: `askdare_admin_live_chats`, `askdare_admin_live_marks` and `askdare_admin_live_attends`. They hold no message text. It changes no existing table. Run it before you deploy. Until then, deleting a conversation and `sweep()` fail, since both also clear the list, and `askdare doctor` reports the schema as behind.
+
+Version 6 of `admin` (askdare 0.10) counts the turns that moved to a [fallback model](https://askdare.vercel.app/docs/providers#a-fallback-model): a `fallback_turns` column on the daily turn table, with a default of 0. It rewrites no table and needs no backfill: the days before read as no such turns. Migrate before you deploy: until then, this version can't write turns to the admin store or read the dashboard's days, though the chat itself goes on. Instances still on the previous version keep writing while it runs.
+
+Version 7 of `admin` (askdare 0.10) adds the table of each bot's live chat settings from the admin console: `askdare_admin_live_settings`. It holds the values saved in the console and the name of the colleague who changed each field last, and no visitor's data. It changes no existing table. Run it before you deploy. Until then, the settings can't be read or saved, so the code's values apply, and `askdare doctor` reports the schema as behind.
 
 Version 2 of `knowledge` (askdare 0.9) adds the index's revision for `askdare eval`: a `revision` column on `askdare_knowledge_indexes`, empty until each index's next sync. It rewrites no table ([Knowledge index](#knowledge-index)).
 
@@ -63,7 +73,7 @@ The database user that migrates needs the right to create tables, and for the `k
 
 ## Conversations
 
-`postgresConversations()` keeps every conversation in your database instead of at OpenAI. Turns then replay the stored items with `store: false`, so nothing of the conversation stays at OpenAI beyond its 30-day abuse monitoring of requests: zero-data-retention organisations can use askdare, and conversations stay in your database's region. OpenAI still processes every request, and attachments stay in OpenAI Files ([what stays at OpenAI](https://askdare.vercel.app/docs/own-your-data#what-stays-at-openai)).
+`postgresConversations()` keeps every conversation in your database instead of at OpenAI. Turns then replay the stored items with `store: false`, so nothing of a conversation it created stays at OpenAI beyond its 30-day abuse monitoring of requests: zero-data-retention organisations can use askdare, and conversations stay in your database's region. OpenAI still processes every request, and attachments stay in OpenAI Files ([what stays at OpenAI](https://askdare.vercel.app/docs/own-your-data#what-stays-at-openai)).
 
 ```ts
 // app/api/chat/[...askdare]/route.ts
@@ -86,9 +96,19 @@ What it stores, in `askdare_conversations` and `askdare_conversation_items`:
 
 That is personal data: choose a retention period and [sweep](#retention) old conversations. Items are written once and never changed. A NUL character or a lone UTF-16 surrogate, which Postgres can't store, is kept as U+FFFD. The store logs nothing.
 
+### Imported conversations
+
+`import(conversation)` stores a conversation copied from OpenAI's Conversations API, whole or not at all, under its `conv_…` ID (ADR-0051). `importOnReturn()` from `@boldare/askdare/next` and `npx @boldare/askdare migrate conversations` call it ([Own your data](https://askdare.vercel.app/docs/own-your-data#bring-existing-conversations-along)).
+
+- The row's UUID is made from the ID's SHA-256, as a version 8 UUID, so it never equals one `create()` made. The ID itself goes into `source_id`. Every method takes the original ID, and `info` and `sweep` return it.
+- Its items keep their order and their IDs, with no time: OpenAI keeps none.
+- `imported({ after, limit })` lists the original IDs of imported conversations, a page at a time, with `next` for the following page. `migrate conversations --delete-source` goes through it.
+
 ### Retention
 
-`sweep(idleSince, limit)` deletes up to `limit` conversations with no new message since `idleSince` (epoch milliseconds) and returns their IDs with the files their visitors attached. Idle time counts from the database's clock (each append's `now()`), so keep the app server's clock in sync with it when the retention is short. Sweepers on several instances never block each other or a turn in progress, and never delete the same conversation twice.
+`sweep(idleSince, limit)` deletes up to `limit` conversations with no new message since `idleSince` (epoch milliseconds) and returns their IDs with the files their visitors attached. An imported conversation is returned under its original ID, such as `conv_…`, and its retention counts from the `updatedAt` it was imported with. Idle time counts from the database's clock (each append's `now()`), so keep the app server's clock in sync with it when the retention is short. Sweepers on several instances never block each other or a turn in progress, and never delete the same conversation twice.
+
+**Imported conversations' originals.** A direct `postgresConversations().sweep()`, as in the routes below, deletes the copies and leaves their originals at OpenAI. The handler's `sweep()` with `importOnReturn` deletes the originals too, and logs the ID of one it can't delete at OpenAI ([Own your data](https://askdare.vercel.app/docs/own-your-data#8-sweep-old-conversations)). Deleting an original at OpenAI doesn't erase its messages there ([Privacy](https://askdare.vercel.app/docs/privacy#what-deleting-does-at-openai)).
 
 askdare can't schedule work, so call it from a cron route or a scheduled job, and delete the returned files as `DELETE /conversation` does. Attachments also expire at OpenAI 30 days after upload, so with a retention of 30 days or more they are already gone; for a shorter one, delete them. If you keep transcripts or ratings elsewhere (such as from `onTranscript`), delete them by the same conversation IDs.
 
@@ -163,7 +183,7 @@ try {
 
 ## Admin store
 
-`postgresAdminStore()` keeps what the admin console and its dashboard show (ADR-0032): token usage and web searches per turn, ratings with their comments, daily counters per bot, [prompt version](https://askdare.vercel.app/docs/prompt-versions) and model, and, with `admin.transcripts: true`, each turn's text. Handoffs and leads are only counted. On one `DATABASE_URL` it shares the pool of `postgresConversations()`.
+`postgresAdminStore()` keeps what the admin console and its dashboard show (ADR-0032): token usage and web searches per turn, ratings with their comments, daily counters per bot, [prompt version](https://askdare.vercel.app/docs/prompt-versions) and model, and, with `admin.transcripts: true`, each turn's text. Handoffs and leads are only counted. It also keeps the list of live chats for the admin console, which holds no message text, and each bot's live chat settings from the console. On one `DATABASE_URL` it shares the pool of `postgresConversations()`.
 
 ```ts
 import { postgresAdminStore, postgresConversations } from '@boldare/askdare-postgres';

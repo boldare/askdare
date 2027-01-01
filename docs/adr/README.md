@@ -50,10 +50,18 @@ Short records of decisions that are expensive to reverse. One decision per file,
 | [0044](0044-live-chat.md) | Live chat after a handoff, and the vendor adapters | Accepted (task 0.9-x4; built in 0.9 by h1 to h5; amended as built and by z1; decision 7's budget amended by ADR-0049) |
 | [0045](0045-ai-transparency.md) | AI Act Article 50: answers marked as AI-generated, and an honest "I'm an AI" | Accepted (task 0.9-x5; built in 0.9 by t1; amended as built) |
 | [0046](0046-studio-clients.md) | Clients in the studio: one installation for an agency's clients | Accepted (studio track, before studio 0.2) |
-| [0047](0047-native-adapters-and-state.md) | Claude directly from Anthropic, a provider and key per bot, and where conversation state lives | Accepted (decisions 3 and 4 wait on a spike) |
+| [0047](0047-native-adapters-and-state.md) | Claude directly from Anthropic, a provider and key per bot, and where conversation state lives | Accepted (amended 2026-12-25 after spike S15) |
 | [0048](0048-agents-as-visitors.md) | Agents as visitors: the bot as an MCP server, and WebMCP from the loader | Proposed (for 0.15; waits on spike s14) |
 | [0049](0049-size-budgets.md) | Size budgets with headroom, and a hard budget for the loader | Accepted |
 | [0050](0050-consent-settings.md) | Consent before the chat, and chat events that wait for consent to analytics | Accepted (for 0.11) |
+| [0051](0051-migrate-conversations.md) | Moving conversations from OpenAI into your own store | Accepted (for 0.10) |
+| [0052](0052-commitments-guard.md) | A commitments guard for promises about prices, refunds and rules | Accepted (for 0.11) |
+| [0053](0053-scope-and-abuse.md) | Scope and abuse: a topic scope, a token cap per conversation, anomaly reports and a bound session | Accepted (for 0.11) |
+| [0054](0054-slack-thread-per-conversation.md) | A Slack thread for every conversation, and taking a chat over by writing in it | Accepted (not built; a live check in Slack comes first) |
+| [0055](0055-live-chat-from-the-console.md) | Live chat answered from the admin console | Accepted (for 0.10) |
+| [0056](0056-when-nobody-is-available.md) | What the chat does while nobody is available | Accepted (for 0.10), decisions 1 to 3 built on the server (0.10-u1) and in the chat (0.10-u2), decision 4 built (0.10-u3) |
+| [0057](0057-live-chat-settings-in-the-console.md) | Where a bot's live chats are answered, and its settings in the console | Accepted (for 0.10), decision 1 built (0.10-r1), decisions 2 to 4 built on the server (0.10-r2) and in the console (0.10-r3) |
+| [0058](0058-message-times.md) | Times on messages | Accepted (for 0.10), built: the console with admin.console.times (0.10-r4), the visitor's chat with widget.times (0.10-r5) |
 
 ## Template
 

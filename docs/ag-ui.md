@@ -102,6 +102,7 @@ Each run is one askdare turn: `RUN_STARTED`, then the answer's events, then `RUN
 | `tool.status` `done`, `tool.ui` | `TOOL_CALL_RESULT`, once the step's tools are done | A tool message `<callId>:result` whose `content` is the JSON of the card's data, or `null`. A bot that checks answers ([Guardrails](guardrails.md#streaming-while-answers-are-checked)) sends cards at the answer's end, so a result can be `null` first and the card's data then, in the same message. A later `null` or a second card never replaces a card's data. |
 | `tool.status` `error` | `TOOL_CALL_RESULT` | `{"status":"error"}`, never the server's details. |
 | `replies`, `handoff`, `form` | `CUSTOM` `askdare.replies`, `askdare.handoff`, `askdare.form` | The values below. |
+| `handoff.offer` | none | Whether a person is offered under the answer ([While nobody is available](handoff.md#while-nobody-is-available)). Not carried. |
 | `tool.approval` | `TOOL_CALL_START`, `TOOL_CALL_END`, then the interrupt in `RUN_FINISHED` | See [Approvals](#approvals-as-interrupts). |
 | `message.end` | `RUN_FINISHED` | `result: { reason, ai?, feedback? }`. |
 | `error`, a refused request, a lost answer | `RUN_ERROR` | See [Errors](#errors). |
@@ -112,11 +113,11 @@ Every tool call gets a result before `RUN_FINISHED`, except an approval card's, 
 
 ### `CUSTOM` events
 
-Their values are askdare's protocol events without `type` ([Protocol](protocol.md)). assistant-ui turns each into a `data` part named by the event's name.
+Their values are askdare's protocol events without `type` ([Protocol](protocol.md)), but `askdare.handoff`, which keeps `messageId` and `state` only. assistant-ui turns each into a `data` part named by the event's name.
 
 - `askdare.citation`: `{ messageId, index, title, url? }`. Show the sources under the answer: a link for `url`, the title alone without one.
 - `askdare.replies`: `{ messageId, items }`, one to four options. Show them under the latest answer only. A click sends the item as a new user message.
-- `askdare.handoff`: `{ messageId, state }`, one of `requested`, `sent`, `saved`, `unavailable`, `failed` and `limited`. Show a text for each, such as `config.widget.texts['handoff.sent']`.
+- `askdare.handoff`: `{ messageId, state }`, one of `requested`, `sent`, `saved`, `unavailable`, `failed` and `limited`. Show a text for each, such as `config.widget.texts['handoff.sent']`. The site's words while nobody is available (`handoff.unavailable`'s `message` and `link`), and whether a person is offered, don't reach the app: this value and the history's `metadata.askdare.handoff`, `{ state }`, stay as they were.
 - `askdare.form`: `{ messageId, callId, name, handle, purpose }`. The fields are in `config.forms`, by `name`. Send them with `submitForm(handle, values)`.
 
 ### `RUN_FINISHED.result`

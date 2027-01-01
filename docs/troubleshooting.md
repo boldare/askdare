@@ -315,7 +315,7 @@ A PDF that passes these checks can still be refused with `budget_exceeded`; see 
 
 ## Answers are cut off or time out
 
-**The answer stops mid-sentence, or is empty.** The model reached `limits.maxOutputTokens` (default 1,024 per model call). With a reasoning model, its reasoning counts toward the same limit, so it can use it up before writing anything visible. Raise `maxOutputTokens`, or ask for shorter answers in the instructions.
+**The answer stops mid-sentence, or is empty.** The model reached `limits.maxOutputTokens` (default 1,024 per model call, and 4,096 on Claude through `@boldare/askdare-anthropic` except on a turn's last step). With a reasoning model, its reasoning counts toward the same limit, so it can use it up before writing anything visible. Raise `maxOutputTokens`, or ask for shorter answers in the instructions.
 
 **"The assistant took too long to respond. Please try again."** (`timeout`). The whole answer, tool calls included, took longer than `limits.turnTimeoutMs` (default 120 seconds). Raise it, and check your tools' `timeoutMs`.
 
@@ -349,6 +349,8 @@ On Heroku, use `--keepAliveTimeout 95000` in the `Procfile` ([Deployment](deploy
 **Why:** askdare couldn't reach OpenAI, or OpenAI refused or failed the request for a reason other than a rejected key or an unknown model: its own rate limits, an outage, or a project that ran out of credit or reached its hard spend limit.
 
 **Fix:** check the OpenAI status page and the project's usage, limits and billing in the OpenAI dashboard. `doctor` reports a spent project as "The OpenAI project is out of credit or reached its spend limit."
+
+With [`fallback`](providers.md#a-fallback-model), another model answers a turn whose first call failed for a while, such as on a rate limit or an outage, when nothing had reached the visitor yet. `onError` still gets the failure. A spent project or another setup error never moves a turn.
 
 ## In-memory rate limits
 

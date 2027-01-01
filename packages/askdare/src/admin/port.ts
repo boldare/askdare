@@ -5,9 +5,14 @@
  * deletes its records too. `memoryAdminStore()` keeps them in memory for tests, and add-ons such as
  * `@boldare/askdare-postgres` and `@boldare/askdare-upstash` in a database.
  *
- * Every query is fixed and bounded by a day range and a limit, so a key-value store can answer it
- * from aggregates kept at write time. Handoffs and leads are counted, never stored (ADR-0032,
- * decision 6): no lead values or handoff details reach this port.
+ * Every query is fixed, and one over many conversations' records is bounded by a day range, a limit
+ * or both, so a key-value store can answer it from aggregates kept at write time. Handoffs and leads
+ * are counted, never stored (ADR-0032, decision 6): no lead values or handoff details reach this
+ * port. The one exception is the list of live chats (`liveChats`, ADR-0055): which conversation waits
+ * for a person, the colleague who answers and who is taking chats. It never holds message text. Its
+ * `list` has a limit but no day range, and its `desk` counts one bot's open chats without a limit.
+ * The store also keeps each bot's live chat settings as the console saved them (`liveSettings`,
+ * ADR-0057): configuration, not records, with no visitor's data. Delete and sweep never touch them.
  */
 import type { ConversationStoreCheck } from '../conversations/port';
 import type { ErrorCode, MessageEndReason } from '../protocol/events';
@@ -47,10 +52,27 @@ export interface AdminTurnRecord extends AdminRecordKey {
   /** The turn's usage plus its compaction's, if any. */
   readonly usage: ChatTokenUsage;
   /**
+   * Each model's part of `usage` when more than one model ran in the turn, as `onUsage` reports it,
+   * with a compaction's usage in `model`'s part. A valid split has 2 to 8 parts, each with a model
+   * name of 1 to 200 characters and whole counts from 0, that sum to `usage` field by field. A
+   * store adds each part to that model's daily row and counts the turn only in `model`'s row, which
+   * gets zeros when no part names it. A part without tokens adds no row. It ignores any other split
+   * and counts all of `usage` under `model`, as a store that doesn't know the field does.
+   */
+  readonly usageByModel?:
+    | readonly { readonly model: string; readonly usage: ChatTokenUsage }[]
+    | undefined;
+  /**
    * Web searches the turn ran, as OpenAI bills them (ADR-0038), the count `onUsage` reports.
    * Absent when there were none, and in records written before 0.9: a store reads it as 0.
    */
   readonly webSearchCalls?: number | undefined;
+  /**
+   * The bot's own model failed for a while, and the turn moved to its fallback model (ADR-0047,
+   * decision 10): `model` is the fallback's. Set only for such a turn. Records written before 0.10
+   * don't have it.
+   */
+  readonly fallback?: true | undefined;
   /**
    * What the provider says it charged for the turn, in US dollars (ADR-0042); with `costPartial`,
    * the part of it that is known. Absent on OpenAI, and when no model call reported a charge. A
@@ -168,6 +190,10 @@ export interface AdminDayRow {
   /** The prompt version (ADR-0039); a row without one, kept before 0.8, reads as `default`. */
   readonly version?: string | undefined;
   readonly model: string;
+  /**
+   * The turns whose `AdminTurnRecord.model` this is. A row can hold tokens with no turn: a model's
+   * part of turns that another model answered (`AdminTurnRecord.usageByModel`).
+   */
   readonly turns: number;
   readonly failed: number;
   readonly unanswered: number;
@@ -177,6 +203,12 @@ export interface AdminDayRow {
    * absent, as from a store written before, it reads as 0.
    */
   readonly webSearchCalls?: number | undefined;
+  /**
+   * The turns that moved to a fallback model (`AdminTurnRecord.fallback`), on the row of that
+   * model, failed ones included. Stores since 0.10 always set it. Absent, as from a store written
+   * before, it reads as 0.
+   */
+  readonly fallbackTurns?: number | undefined;
   /**
    * The sum of the turns' `AdminTurnRecord.costUsd`. Absent when no turn has one, and from a store
    * that doesn't keep it. It is the row's whole cost unless `costUncoveredTurns` is set.
@@ -293,6 +325,134 @@ export interface AdminWriteOptions {
 }
 
 /**
+ * A live chat on the admin console's list (ADR-0055). An index: the conversation's notes stay the
+ * truth (ADR-0044). Times are whole epoch milliseconds.
+ */
+export interface AdminLiveChat {
+  readonly bot: string;
+  /** The conversation store's ID. Kept on the server, sealed before it reaches a browser. */
+  readonly conversationId: string;
+  /** The live channel's target: one per chat, such as a Slack thread. */
+  readonly target: string;
+  readonly state: 'waiting' | 'live' | 'missed';
+  readonly openedAt: number;
+  readonly activityAt: number;
+  /** Who answers it: a name for the team's own list, never shown to the visitor from here. */
+  readonly by?: string | undefined;
+}
+
+/**
+ * The list of live chats (ADR-0055, decision 2): one entry per conversation, and no message text.
+ * "Now" is the calling process's `Date.now()`. A mark refuses a late `put` for an hour: it holds a
+ * hash of the conversation ID, or of the ID and the target, never either in clear. A refused `put`
+ * resolves. Every method stops before it writes when its signal is aborted, and nothing it holds
+ * is logged.
+ */
+export interface AdminLiveChats {
+  /**
+   * Writes the chat. With the same target as the stored entry, it merges: `state` only moves
+   * forward, from `waiting` to `live` to `missed`, `activityAt` takes the later value, and `by`
+   * takes the put's when it sets one and its `activityAt` is not older. `bot` and `openedAt` keep
+   * their first values. With another target, it replaces the entry only when its `openedAt` is
+   * later. A bot keeps at most 200 missed chats: a put that leaves more deletes the oldest by
+   * `openedAt`, without a mark. Refused: a state other than the three, a time that isn't whole
+   * non-negative epoch milliseconds, an empty `bot`, `conversationId` or `target`.
+   */
+  put(chat: AdminLiveChat, options?: AdminWriteOptions): Promise<void>;
+  /**
+   * Deletes the entry when its target is `target`, and marks the pair either way. Also refuses a
+   * late `put` of the same chat for an hour. An unknown pair, or a second call, is not an error.
+   */
+  remove(conversationId: string, target: string, signal?: AbortSignal): Promise<void>;
+  /**
+   * Open chats first, the longest waiting at the top, then missed ones, the newest first. At most
+   * 100. `bots` absent lists every bot, `[]` none. A limit outside 1 to 100 is refused.
+   */
+  list(
+    query: { readonly bots?: readonly string[] | undefined; readonly limit: number },
+    signal?: AbortSignal,
+  ): Promise<readonly AdminLiveChat[]>;
+  /**
+   * Someone with a console open takes chats for these bots, or all, until `until`. Each `who`, a
+   * pseudonym kept as given, has one attend, which a later call replaces. `[]` counts for no bot,
+   * and an `until` that has passed ends it. Each `attend` and `sweep` deletes expired attends, and
+   * a store may delete a batch per call and leave the rest to later ones. An `until` that isn't
+   * finite is refused.
+   */
+  attend(
+    who: string,
+    bots: readonly string[] | undefined,
+    until: number,
+    signal?: AbortSignal,
+  ): Promise<void>;
+  /**
+   * Asked before a chat opens: whether someone is there, and how many chats are open. `open` counts
+   * the bot's `waiting` and `live` entries. `attended` is true while an attend holds for the bot or
+   * for every bot.
+   */
+  desk(
+    bot: string,
+    signal?: AbortSignal,
+  ): Promise<{ readonly attended: boolean; readonly open: number }>;
+}
+
+/** One field of a bot's live chat settings as the console saved it (ADR-0057). */
+export interface AdminLiveSettingsChange {
+  /** The console's value, as JSON. Absent after "Use the code's value". */
+  readonly value?: unknown;
+  /** Who changed it last: a colleague's name, as `AdminLiveChat.by`. Absent without one. */
+  readonly by?: string | undefined;
+  /** When, in whole epoch milliseconds. */
+  readonly at: number;
+}
+
+/** A bot's live chat settings as the console saved them (ADR-0057). */
+export interface AdminLiveSettingsRecord {
+  readonly bot: string;
+  /** 1 after the first write, then one more per write. */
+  readonly version: number;
+  /** By field name. Core checks every value it reads, so a store keeps them as given. */
+  readonly fields: Readonly<Record<string, AdminLiveSettingsChange>>;
+}
+
+/**
+ * What `AdminLiveSettings.put` came to: the record it wrote, or the stored one it left, which is
+ * `undefined` for a bot never written.
+ */
+export type AdminLiveSettingsPut =
+  | { readonly written: true; readonly record: AdminLiveSettingsRecord }
+  | { readonly written: false; readonly record: AdminLiveSettingsRecord | undefined };
+
+/**
+ * Each bot's live chat settings (ADR-0057, decision 3): configuration, not records. Delete and
+ * sweep never touch them, nothing expires them, and they hold no visitor's data. Values come back
+ * as written, with an object's keys in the same order, since a message's first language is its
+ * last fallback. Every method stops before it writes when its signal is aborted, and nothing it
+ * holds is logged.
+ */
+export interface AdminLiveSettings {
+  /**
+   * The records of the bots asked, in any order, without bots never written. `[]` gives `[]`.
+   * More than 100 bots is refused.
+   */
+  get(bots: readonly string[], signal?: AbortSignal): Promise<readonly AdminLiveSettingsRecord[]>;
+  /**
+   * One atomic compare-and-set. When the stored version is `expectedVersion` (0 for a bot never
+   * written), it replaces the fields with `value` and stores `expectedVersion + 1`. Otherwise it
+   * writes nothing and resolves to the stored record. Of two puts with the same expected version,
+   * exactly one is written. Refused before anything is written: an empty `bot`, an
+   * `expectedVersion` that isn't a whole number from 0, and a `value` that isn't a plain object of
+   * entries, each with a whole non-negative `at`.
+   */
+  put(
+    bot: string,
+    value: AdminLiveSettingsRecord['fields'],
+    expectedVersion: number,
+    signal?: AbortSignal,
+  ): Promise<AdminLiveSettingsPut>;
+}
+
+/**
  * Where admin records live (ADR-0032). Every method takes an optional `signal` (the record writes in
  * their `AdminWriteOptions`); an aborted one
  * stops it before it writes or deletes more. Implementations never log the values they write: a
@@ -335,15 +495,17 @@ export interface AdminStore {
   ): Promise<readonly AdminTranscriptRecord[]>;
 
   /**
-   * Deletes every record of the conversation: turns, ratings, transcripts and its summary. Daily
-   * rows stay: they hold no conversation or visitor. An unknown conversation is not an error, and
-   * calling it twice is fine.
+   * Deletes every record of the conversation: turns, ratings, transcripts, its summary and its live
+   * chat entry. It also marks the conversation for an hour, with or without an entry, so that
+   * `liveChats.put` ignores it until then. Daily rows stay: they hold no conversation or visitor.
+   * An unknown conversation is not an error, and calling it twice is fine.
    */
   deleteConversation(conversationId: string, signal?: AbortSignal): Promise<void>;
   /**
-   * Retention: deletes up to `limit` records written before `recordsBefore` and daily rows of days
-   * before `daysBefore`, and resolves to how many it deleted. The caller calls again while that is
-   * `limit`.
+   * Retention: deletes up to `limit` records written before `recordsBefore`, live chat entries
+   * whose `activityAt` is before it, expired marks and attends, and daily rows of days before
+   * `daysBefore`. Resolves to how many it deleted. The caller calls again while that is `limit`.
+   * An entry with later activity stays, even when its conversation's records all go.
    */
   sweep(options: AdminSweepOptions, signal?: AbortSignal): Promise<number>;
 
@@ -353,4 +515,10 @@ export interface AdminStore {
    * isn't running), with a bounded `conversations()` query, so a store doesn't repeat it.
    */
   diagnose?(signal?: AbortSignal): Promise<readonly ConversationStoreCheck[]>;
+
+  /** The list of live chats for the admin console (ADR-0055). */
+  readonly liveChats?: AdminLiveChats | undefined;
+
+  /** Each bot's live chat settings as the admin console saved them (ADR-0057). */
+  readonly liveSettings?: AdminLiveSettings | undefined;
 }
