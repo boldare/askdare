@@ -476,6 +476,9 @@ describe('live-join', () => {
         )
       ).status,
     ).toBe(404);
+    // Before the text is checked: an empty one says nothing about the bot either.
+    const blank = joinBody(await referenceOf(token, theirs.conversationId), '   ');
+    expect((await ask(handler, token, 'live-join', blank)).status).toBe(404);
     for (const owner of ['admin:playground', 'eval:run']) {
       const id = await conversations.create({ botId: 'support', owner });
       const { status } = await ask(
