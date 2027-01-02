@@ -830,8 +830,9 @@ export function createLiveChats(config: LiveConfig): LiveChats {
     const claim = await limits.claimLiveEnd(key);
     // Another request is ending it right now: the chat is over all the same.
     if (!claim) return false;
+    let offer: StoredItem[];
     try {
-      const offer =
+      offer =
         state === 'missed' && record.facts
           ? await missedOfferItems(
               bot,
@@ -850,6 +851,8 @@ export function createLiveChats(config: LiveConfig): LiveChats {
       await claim.release().catch(() => undefined);
       throw error;
     }
+    // The next turn's model reads the offer's words.
+    if (offer.length > 0) await count(conversationId, offer);
     if (target) await close(target, reason);
     if (target && options.list !== false) {
       background(listOver(bot, conversationId, target, state, record.at, record));

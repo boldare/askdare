@@ -107,8 +107,17 @@ async function files(project: Project, basePath: string): Promise<DoctorCheck[]>
   } else {
     const text = await readFile(route, 'utf8');
     const maxDuration = /export\s+const\s+maxDuration\s*=\s*(\d[\d_]*)/.exec(text)?.[1];
-    if (!text.includes('createChatHandler')) {
-      checks.push(fail(`${shown(project, route)} doesn't call createChatHandler.`));
+    // The handler may be made in a module of its own, such as lib/chat.ts, and exported here.
+    const handles =
+      text.includes('createChatHandler') ||
+      /\bexport\s+(?:const\s+)?\{[^}]*\bPOST\b|\bexport\s+const\s+POST\b/.test(text);
+    if (!handles) {
+      checks.push(
+        fail(
+          `${shown(project, route)} doesn't export askdare's handlers.`,
+          'Export GET, POST and DELETE from createChatHandler, or from the module that calls it.',
+        ),
+      );
     } else if (/export\s+const\s+runtime\s*=\s*['"]edge['"]/.test(text)) {
       checks.push(
         fail(
@@ -143,6 +152,12 @@ async function files(project: Project, basePath: string): Promise<DoctorCheck[]>
   return checks;
 }
 
+/** Keys of the other providers, and what an app that uses one passes. */
+const OTHER_KEYS = [
+  { key: 'OPENROUTER_API_KEY', provider: 'openRouter()' },
+  { key: 'ANTHROPIC_API_KEY', provider: 'anthropic()' },
+] as const;
+
 /** `remote`: checking a deployed app, whose own key and model the live checks cover. */
 async function environment(
   project: Project,
@@ -151,15 +166,16 @@ async function environment(
   remote: boolean,
 ) {
   const checks: DoctorCheck[] = [];
+  const other = OTHER_KEYS.find(({ key }) => env[key]);
   if (!remote) {
     checks.push(
       env['OPENAI_API_KEY']
         ? ok('OPENAI_API_KEY is set.')
-        : env['OPENROUTER_API_KEY']
-          ? // Whether the app passes `openRouter()` is the live checks' to say (ADR-0042).
+        : other
+          ? // Whether the app passes that provider is the live checks' to say (ADR-0042, ADR-0054).
             warn(
-              'OPENAI_API_KEY is not set, but OPENROUTER_API_KEY is. This check can’t tell which one the app needs.',
-              'Fine when createChatHandler has provider: openRouter() and nothing uses OpenAI, openaiEmbedder() included; the live checks below test the key the app uses. Otherwise add OPENAI_API_KEY to .env.local.',
+              `OPENAI_API_KEY is not set, but ${other.key} is. This check can’t tell which one the app needs.`,
+              `Fine when createChatHandler has provider: ${other.provider} and nothing uses OpenAI, openaiEmbedder() included; the live checks below test the key the app uses. Otherwise add OPENAI_API_KEY to .env.local.`,
             )
           : fail(
               'OPENAI_API_KEY is not set.',
@@ -224,7 +240,11 @@ async function environment(
       continue;
     }
     const values = parseEnv(await readFile(join(project.root, name), 'utf8'));
-    if (values['OPENAI_API_KEY'] || values['OPENROUTER_API_KEY'] || values['CHAT_SECRET']) {
+    if (
+      values['OPENAI_API_KEY'] ||
+      OTHER_KEYS.some(({ key }) => values[key]) ||
+      values['CHAT_SECRET']
+    ) {
       checks.push(
         fail(
           `${name} holds secrets but is not in .gitignore.`,

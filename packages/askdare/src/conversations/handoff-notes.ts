@@ -167,8 +167,9 @@ function offerOf(value: Readonly<Record<string, unknown>> | undefined): MissedRe
 /**
  * A handoff's state; with `callId`, the form it continues, so the history puts the state on the
  * answer that form is under. With `words`, the site's own words while nobody was available
- * (ADR-0056), on a line of their own: they come from the site's code, so the model may read them,
- * and the history shows them again as the visitor read them. With `missed`, a last line makes it
+ * (ADR-0056), on a line of their own: they come from the site's code, or from a console user who
+ * may edit `message` (ADR-0057, T59), so the model may read them, and the history shows them again
+ * as the visitor read them. With `missed`, a last line makes it
  * the offer after a live chat nobody joined, which the history shows as an entry of its own.
  */
 export function handoffNote(

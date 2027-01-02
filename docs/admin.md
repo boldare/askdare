@@ -103,6 +103,8 @@ askdare writes the records itself, from the same reports your `onUsage`, `onFeed
 
 Each reads its connection like the add-on's other stores: `DATABASE_URL`, or `{ url }` or `{ pool }`, for Postgres; `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or `{ url, token }` or `{ redis }`, for Upstash. See the [Postgres](https://github.com/boldare/askdare/tree/main/packages/askdare-postgres#admin-store) and [Upstash](https://github.com/boldare/askdare/tree/main/packages/askdare-upstash#admin-records) READMEs for their options.
 
+**Upgrading from 0.9 with Postgres:** run `npx askdare-postgres migrate` before you deploy, also when you use none of what is new. Until then, deleting a conversation and `sweep()` fail, a visitor's own delete included, and turns aren't recorded. Upstash needs nothing.
+
 **Upgrading from 0.7:** records written before 0.8 read as the `default` [prompt version](prompt-versions.md). Postgres needs `migrate` once, and then filters every view by version, the old records included. Upstash needs nothing; its conversation and rating lists filter by version from the upgrade on, so records from before show only without a version filter. The daily totals filter by version in both.
 
 ## 2. Turn on the console
@@ -151,7 +153,7 @@ Run the app, open `http://localhost:3000/api/chat/admin`, type the secret and pr
 - **Keep the console out of your `proxy.ts` matcher,** like the rest of the chat route. It sets its own headers.
 - **`admin.console.times`** sets where and how messages show their time ([ADR-0058](adr/0058-message-times.md)): `true`, `false`, `'live'`, `'all'` or `{ show, messages, days, groupMinutes, clock }`. The defaults are `show: 'all'` in the console, `messages: 'group'` (`'each'`, `'hover'` or `false`), `days: true`, `groupMinutes: 5` (1 to 60) and `clock: 'auto'` (`'12h'` or `'24h'`), which is the 12-hour clock of the console's English.
 - **`admin.console.live`** lets your team answer live chats in the console's **Live** view, without Slack or beside it ([ADR-0055](adr/0055-live-chat-from-the-console.md)): `true`, or an object of options. The guide is [Live chat in the admin console](handoff.md#in-the-admin-console), and every option's default and range are in [its table](handoff.md#the-consoles-options). It needs an admin store with `liveChats`, which the three stores have. Off by default.
-- **`admin.console.live.settings`** lets the people who answer change each bot's live chat settings without a deploy ([ADR-0057](adr/0057-live-chat-settings-in-the-console.md)): `true`, or `{ role, fields }`. `fields` lists which of `enabled`, `answerIn`, `waitMinutes`, `idleMinutes`, `names` and `message` can change, all by default. The code gives each value, and a saved one applies on every instance within 30 seconds. It needs an admin store with `liveSettings`, which the three stores have. Off by default.
+- **`admin.console.live.settings`** lets the people who answer change each bot's live chat settings without a deploy ([ADR-0057](adr/0057-live-chat-settings-in-the-console.md)): `true`, or `{ role, fields }`. `fields` lists which of `enabled`, `answerIn`, `waitMinutes`, `idleMinutes`, `names` and `message` can change, all by default. The model reads `message` too, so leave it out of `fields` for a `role` that shouldn't influence the bot's answers. The code gives each value, and a saved one applies on every instance within 30 seconds. It needs an admin store with `liveSettings`, which the three stores have. Off by default.
   - **Settings** is a toggle beside **Taking chats** in the Live view, for users who may answer live chats. It takes the place of the list and the open chat, and brings them back when pressed again. Unsaved edits are dropped when it closes.
   - Each bot has one form and one **Save**, which sends only the fields that changed. Each field shows the code's value, the saved one, and who changed it and when.
   - **Use the code's value** saves that one field at once, and keeps the form's other edits.
@@ -214,7 +216,7 @@ Either way, the console then holds a session token for 15 minutes, in memory, se
 - The references to conversations of such a session last to its end, not its token's.
 - `sessionHours: false` keeps 15 minutes and no renewal.
 
-Sign-ins are limited to 5 a minute per IP address and 20 an hour across the app, and the kill switch (`ASKDARE_DISABLED`) refuses them too. askdare checks every request itself, whatever your own sign-in did.
+Sign-ins are limited to 5 a minute per IP address, which is what slows guessing down, so make the secret with the command above, never by hand. Wrong credentials are also counted across the app: after 20 in an hour, further wrong ones answer `429`, and a right one still gets in, so strangers can't use up your team's sign-ins. People behind one address share its limit, and so does everyone when the app can't read the client IP: set [`trustProxy`](route-handler.md#trustproxy) for your host. The kill switch (`ASKDARE_DISABLED`) refuses them all. askdare checks every request itself, whatever your own sign-in did.
 
 ## What the console shows
 

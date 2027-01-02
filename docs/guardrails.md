@@ -17,7 +17,7 @@ A bot that sets none of them behaves exactly as before 0.5: no extra calls, and 
 ```ts
 export const support = defineBot({
   id: 'support',
-  model: process.env.ASKDARE_MODEL,
+  model: process.env.ASKDARE_MODEL ?? '',
   instructions: 'You answer questions about our products.',
   moderation: {
     model: 'omni-moderation-latest',
@@ -52,7 +52,7 @@ const CARD = /\b(?:\d[ -]?){13,19}\b/g;
 
 export const shop = defineBot({
   id: 'shop',
-  model: process.env.ASKDARE_MODEL,
+  model: process.env.ASKDARE_MODEL ?? '',
   instructions: 'You help customers of our shop.',
   // The model never sees card numbers.
   onInput: (text) => {
@@ -105,7 +105,7 @@ askdare doesn't stream an answer and retract it afterwards: whatever reached the
 ```ts
 export const support = defineBot({
   id: 'support',
-  model: process.env.ASKDARE_MODEL,
+  model: process.env.ASKDARE_MODEL ?? '',
   instructions: 'You answer from our help center.',
   tools: [searchHelpCenter, readTicket],
   toolResults: 'untrusted',

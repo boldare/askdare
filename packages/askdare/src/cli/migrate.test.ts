@@ -463,6 +463,32 @@ describe('askdare migrate conversations (ADR-0051)', () => {
     expect(out.join('\n')).toContain('Imported: 1, already there: 0, not found: 1,');
   });
 
+  it('asks for the original once after the import, so a copy is never removed on a later answer', async () => {
+    const source = sources.get('conv_a');
+    if (source) source.afterList = 'unreachable';
+    expect(await run(['--ids', await idsFile('conv_a')])).toBe(0);
+    expect(calls.filter((call) => call === 'GET /v1/conversations/conv_a')).toHaveLength(2);
+    expect(waits).toEqual([]);
+    expect(await target.info('conv_a')).toMatchObject({ id: 'conv_a' });
+  });
+
+  it('names the copy of a deleted conversation that it can’t delete, and fails', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const remove = vi.spyOn(target, 'delete').mockRejectedValue(new Error('private words'));
+    try {
+      const source = sources.get('conv_a');
+      if (source) source.afterList = 'deleted';
+      expect(await run(['--ids', await idsFile('conv_a')])).toBe(1);
+      expect(remove).toHaveBeenCalledTimes(4);
+      const logged = error.mock.calls.flat().join(' ');
+      expect(logged).toContain('conversation conv_a');
+      expect(logged).not.toContain('private words');
+    } finally {
+      remove.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   it('stops before any import when the schema is behind, with its fix', async () => {
     checks = [
       {

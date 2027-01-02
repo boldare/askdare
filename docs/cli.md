@@ -93,16 +93,16 @@ Without `--env-file`, `doctor` reads the environment the way `next dev` does: va
 
 - Node 22 or later.
 - At least Next.js 16, React 19 and zod 4.1, and `@boldare/askdare`, as installed in `node_modules`.
-- The route file, `app/api/chat/[...path]/route.ts` (it follows `--base-path`): it calls `createChatHandler`, doesn't use the Edge runtime, and has a literal `maxDuration`. A missing `maxDuration` is a warning.
+- The route file, `app/api/chat/[...path]/route.ts` (it follows `--base-path`): it calls `createChatHandler` or exports the handlers of a module that does, such as `lib/chat.ts`, doesn't use the Edge runtime, and has a literal `maxDuration`. A missing `maxDuration` is a warning.
 - A `middleware.ts`: a warning to rename it to `proxy.ts`.
 
 **Environment**
 
-- `OPENAI_API_KEY` is set, for an app on your machine.
+- `OPENAI_API_KEY` is set, for an app on your machine. With `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` in its place, this is a warning: the live checks test the key the app uses.
 - `CHAT_SECRET` is set and strong: at least 32 characters, with at least 12 different ones. The same goes for each secret in `CHAT_SECRET_PREVIOUS`.
 - `IDENTITY_SECRET`, when set, is strong and differs from `CHAT_SECRET`.
 - `ASKDARE_MODEL` is set and not empty, for an app on your machine, when `askdare.config` mentions it or the variable exists. Without a model the app fails to start, so set it in every environment of your host too.
-- Every env file it read that holds `OPENAI_API_KEY` or `CHAT_SECRET` is ignored by git.
+- Every env file it read that holds `CHAT_SECRET` or a provider's key is ignored by git.
 
 **The running app**
 

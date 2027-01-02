@@ -68,7 +68,7 @@ function intro(view: View, session: SessionView): ComponentChildren {
         </>
       );
     case 'Doctor':
-      return 'Live checks of every bot with this server’s OpenAI key and stores.';
+      return 'Live checks of every bot with this server’s keys and stores.';
     case 'Playground':
       return 'Talk to a bot as a visitor would. These are real turns: they count against the bot’s limits and budgets and reach onUsage.';
     case 'Tests':

@@ -260,8 +260,8 @@ export interface Limits {
    */
   takeLiveMessage(bot: Bot, keys: LiveMessageKeys): Promise<void>;
   /**
-   * Adds text stored in a live chat, the visitor's or the person's, to the conversation's size: no
-   * turn settles it, and the next turn's model reads it. One atomic hit, so messages from both
+   * Adds text stored outside a turn to the conversation's size: a live chat's messages, and the
+   * site's words after a press while nobody is available. The next turn's model reads it. One atomic hit, so messages from both
    * sides at once all count. It charges no budget by itself.
    */
   countLiveText(conversationId: string, chars: number): Promise<void>;
@@ -301,8 +301,13 @@ export interface Limits {
   checkDoctor(): Promise<void>;
   /** The kill switch, for every console request (ADR-0032). */
   checkAdmin(): void;
-  /** Console sign-ins: 5 a minute per IP and 20 an hour across the app (ADR-0032, decision 8). */
+  /** A console sign-in, before its credential is read: 5 a minute per IP (ADR-0032, decision 8). */
   checkAdminSignIn(clientIp: string): Promise<void>;
+  /**
+   * A console sign-in with a wrong credential: 20 an hour across the app. Only these count, so
+   * nobody without a credential can use up the sign-ins of the team.
+   */
+  countFailedAdminSignIn(): Promise<void>;
 }
 
 export interface LimitsOptions {
@@ -581,6 +586,9 @@ export function createLimits(options: LimitsOptions): Limits {
     async checkAdminSignIn(clientIp) {
       assertEnabled();
       await enforce(`ask:as:${clientIp}`, MINUTE, 5);
+    },
+
+    async countFailedAdminSignIn() {
       await enforce('ask:as', HOUR, 20);
     },
 

@@ -172,7 +172,7 @@ export const { GET, POST, DELETE } = createChatHandler({
   - On an [adapter](#an-adapter-of-your-own-experimental), what its `classify` calls `temporary`.
 - **Never** in these cases. The turn ends with the bot's own error, or its refusal:
   - a refusal, or a message the provider blocked
-  - a spend limit, an account without credits, or another setup error (`bot_unavailable`)
+  - a spend limit, an account without credits, or another setup error
   - a conversation that is too long
   - a call that failed after anything reached the visitor, such as the first words or that the model is thinking, even what output checks hold back
   - a failure on a later step, after a tool ran
@@ -288,16 +288,18 @@ What has run, and what hasn't:
 ### Use it
 
 1. **Install the package:** `npm install @boldare/askdare-anthropic`.
-2. **Keep conversations in your own store,** such as Postgres ([Own your data](own-your-data.md)). Anthropic's API keeps no conversation, so askdare sends each one whole.
+2. **Keep conversations in your own store,** since Anthropic's API keeps none and askdare sends each one whole. For Postgres: `npm install @boldare/askdare-postgres`, set `DATABASE_URL`, and run `npx askdare-postgres migrate` ([Own your data](own-your-data.md)). To try it on your machine first, pass `conversations: memoryConversations()` from `@boldare/askdare` instead: it forgets everything on a restart.
 3. **Create a key** in the Claude Console, in a workspace of its own with a spend limit, and put it in `ANTHROPIC_API_KEY`, in `.env.local` and at your host.
 4. **Pass `provider: anthropic()`,** and give each bot its Claude model and `model.reasoning.effort`. The package names no model, and Anthropic's docs advise setting the effort, since the default is `medium` on some models and `high` on others.
 
 ```ts
-// app/api/chat/[...askdare]/route.ts
+// app/api/chat/[...path]/route.ts
 import { anthropic } from '@boldare/askdare-anthropic';
 import { postgresConversations } from '@boldare/askdare-postgres';
 import { createChatHandler } from '@boldare/askdare/next';
-import { bots } from '@/askdare.config';
+import { bots } from '../../../../askdare.config';
+
+export const maxDuration = 300;
 
 export const { GET, POST, DELETE } = createChatHandler({
   bots,
@@ -316,7 +318,7 @@ defineBot({
 
 5. **Run `npx @boldare/askdare doctor`.** It checks the key and each bot's model through Anthropic's free models endpoint. Then it makes one free token count with a `system` message in it, which finds an account without credits and a model that refuses such messages. It also reads each bot's instructions twice, at least a second apart, and warns when they differ.
 
-`doctor`'s environment check doesn't know `ANTHROPIC_API_KEY` yet. Against an app on this machine, it fails with `OPENAI_API_KEY is not set.` when neither `OPENAI_API_KEY` nor `OPENROUTER_API_KEY` is set. The checks of Claude still run, but `doctor` then reports a problem and exits with an error.
+Without `OPENAI_API_KEY`, `doctor` warns that it can't tell which key the app needs. That is fine for an app whose bots all run on Claude and that uses nothing of OpenAI's.
 
 For some bots only, or with a key per bot, return `anthropic({ apiKey })` from a [provider function](#a-provider-and-a-key-per-bot).
 

@@ -6,7 +6,7 @@ Bots of [`@boldare/askdare`](https://www.npmjs.com/package/@boldare/askdare) on 
 
 `anthropic()` runs a bot's model calls on Claude behind askdare's model adapter port ([ADR-0047](https://github.com/boldare/askdare/blob/main/docs/adr/0047-native-adapters-and-state.md)): text, tools, reply options, attachments, knowledge, the eval grader, prompt caching, errors, keys and `askdare doctor`. Budgets, tool checks, approvals, handoff, forms, guardrails and the order of stored messages stay askdare's own, as on OpenAI. The port is experimental until 1.0, so a minor release may change it.
 
-The package's tests run against a fake of Anthropic's API built from streams recorded in spike S15. Its live test passed on Claude Sonnet 5.6 on 28 and 29 December 2026: see [Live testing](https://askdare.vercel.app/docs/live-testing#claude-straight-from-anthropic).
+The package's tests run against a fake of Anthropic's API built from streams recorded in spike S15. Its live test passed on Claude Sonnet 5.6 on 28 and 29 December 2026: see [Live testing](https://github.com/boldare/askdare/blob/main/docs/live-testing.md#claude-straight-from-anthropic).
 
 ## Install
 
@@ -16,14 +16,18 @@ npm install @boldare/askdare-anthropic
 
 ## Use
 
+Anthropic's API keeps no conversation, so askdare needs a store of your own. The example uses Postgres: `npm install @boldare/askdare-postgres`, set `DATABASE_URL`, and run `npx askdare-postgres migrate`. To try it on your machine first, use `memoryConversations()` from `@boldare/askdare`. Put the key in `ANTHROPIC_API_KEY`.
+
 For every bot:
 
 ```ts
-// app/api/chat/[...askdare]/route.ts
+// app/api/chat/[...path]/route.ts
 import { anthropic } from '@boldare/askdare-anthropic';
 import { postgresConversations } from '@boldare/askdare-postgres';
 import { createChatHandler } from '@boldare/askdare/next';
-import { bots } from '@/askdare.config';
+import { bots } from '../../../../askdare.config';
+
+export const maxDuration = 300;
 
 export const { GET, POST, DELETE } = createChatHandler({
   bots,

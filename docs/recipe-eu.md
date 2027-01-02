@@ -13,7 +13,7 @@ This recipe is for operators who must keep chat data in the EU. It names the set
 | Resume | `upstashTurnLog()` in an EU region | It holds the text of answers being written, for a few minutes. See [Privacy](privacy.md#turn-log) |
 | Admin store | `postgresAdminStore()` or `upstashAdminStore()`, in an EU region | See [Admin](admin.md#1-choose-an-admin-store) |
 | The app | The region your host runs its functions and keeps its logs in | askdare never logs message contents ([Privacy](privacy.md#logs)), but your host's request logs hold IP addresses |
-| Existing conversations | Not copied today | [ADR-0051](adr/0051-migrate-conversations.md) decides a way to move them, and it isn't built yet. Messages stored with OpenAI Conversations before the move stay at OpenAI. They can be read by their ID even after the conversation is deleted ([Privacy](privacy.md#what-deleting-does-at-openai)). Moving to the EU doesn't take them out |
+| Existing conversations | Copied when you ask for it, with `importOnReturn()` or `npx @boldare/askdare migrate conversations` ([Own your data](own-your-data.md#bring-existing-conversations-along)) | The originals stay at OpenAI until you delete them, such as with `--delete-source`. Their messages can be read by their ID even after that ([Privacy](privacy.md#what-deleting-does-at-openai)). Moving to the EU doesn't take them out |
 
 Choose a region in the EU for each of these. Which regions each vendor offers is yours to check.
 
@@ -66,7 +66,7 @@ Choose a region in the EU for each of these. Which regions each vendor offers is
 1. **An EU project at OpenAI**, and a key of that project. What the region covers is in [Regional OpenAI endpoints](deployment.md#regional-openai-endpoints).
 2. **Set `OPENAI_API_KEY` and `OPENAI_BASE_URL=https://eu.api.openai.com/v1`** wherever the app, `kb sync` and `doctor` run. Leave `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` unset.
 3. **Use a model the region processes.**
-4. **Move conversations, then knowledge,** with [Own your data](own-your-data.md), steps 1 to 3, on a database in an EU region.
+4. **Move conversations, then knowledge,** with [Own your data](own-your-data.md), steps 1 to 3, on a database in an EU region. To copy the conversations you have, give the old project's key and address, since `OPENAI_BASE_URL` now points at the EU: `openaiConversations({ apiKey, baseURL: 'https://api.openai.com/v1' })` for `importOnReturn()`, or `ASKDARE_SOURCE_OPENAI_API_KEY` and `ASKDARE_SOURCE_OPENAI_BASE_URL` for the command.
 5. **Keep attachments in a bucket in an EU region,** with `region` set to the bucket's region ([Attachments](attachments.md#in-your-own-storage)).
 6. **Put limits, resume and the admin store in an EU region** ([Deployment](deployment.md), [Admin](admin.md#1-choose-an-admin-store)).
 7. **A key in code:** `openai({ apiKey })` for a bot or a `services` entry takes no base URL from the environment, so pass `baseURL: 'https://eu.api.openai.com/v1'` too. Without it, its requests go to the global endpoint. `openaiEmbedder()` reads `OPENAI_BASE_URL` unless you pass `baseURL`.
@@ -107,7 +107,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 - **OpenAI's system data:** account, billing, usage statistics, metadata and the schema of structured output. Residency doesn't cover it.
 - **The processing of OpenAI Files and vector stores,** if you use them. They are stored in Europe but not processed there.
-- **Old conversations at OpenAI.** They stay where they are, and their messages can be read by their ID even after the conversation is deleted.
+- **Old conversations at OpenAI.** The originals stay where they are until you delete them, also once they are copied, and their messages can be read by their ID even after that.
 - **A `services` entry or `openaiEmbedder()` with a key or address of its own.** It goes where those point.
 - **Everyone in [Subprocessors](privacy.md#subprocessors) you turn on:** handoff receivers, Slack, HubSpot, Zendesk, `onLead`, MCP servers, Cloudflare for the human check, error monitoring and tracing. Also your own hooks and tools, such as `onTranscript`. Their region is yours to check.
 

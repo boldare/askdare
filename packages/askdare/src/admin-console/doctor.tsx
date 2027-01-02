@@ -1,7 +1,7 @@
 /** @jsxImportSource preact */
 /**
  * Doctor from the page: the shared store checks, then each bot's, as the server finishes them.
- * Bots are checked one at a time with a few OpenAI requests each, so a run takes a while.
+ * Bots are checked one at a time with a few requests to its provider each, so a run takes a while.
  */
 import { useEffect, useState } from 'preact/hooks';
 import { ConsoleError, stream } from './api';
@@ -220,9 +220,9 @@ export function Doctor(props: { readonly bots: readonly BotView[] }) {
       {!run ? (
         <Empty title="Not run yet" icon="doctor">
           <p class="ac-muted">
-            Doctor checks each bot’s model, knowledge, voice and attachments with your OpenAI key,
-            and the conversation and admin stores. It makes a few OpenAI requests per bot, one bot
-            at a time.
+            Doctor checks each bot’s model, knowledge, voice and attachments with your provider’s
+            key, and the conversation and admin stores. It makes a few requests per bot, one bot at
+            a time.
           </p>
         </Empty>
       ) : (

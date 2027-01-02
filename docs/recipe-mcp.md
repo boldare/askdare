@@ -52,7 +52,9 @@ defineBot({
     "Only when the documentation does not answer a question about how askdare works inside, ask deepwiki__ask_wiki_question a self-contained question without the visitor's personal details. It answers from askdare's source (boldare/askdare).",
     "Say which part of your answer comes from askdare's source through DeepWiki, after the documentation you cite.",
   ].join(' '),
-  knowledge: { vectorStoreId: process.env.DOCS_VECTOR_STORE_ID },
+  knowledge: process.env.DOCS_VECTOR_STORE_ID
+    ? { vectorStoreId: process.env.DOCS_VECTOR_STORE_ID }
+    : undefined,
   tools: [...deepwiki],
   limits: {
     dailyTokens: 400_000,

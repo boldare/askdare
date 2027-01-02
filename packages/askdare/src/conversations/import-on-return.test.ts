@@ -223,6 +223,48 @@ describe('importOnReturn (ADR-0051)', () => {
     expect(from.deletes).toEqual(['conv_old']);
   });
 
+  it('tries again to delete such a copy, and names it in the log when it can’t', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const failures of [1, 99]) {
+        const from = source();
+        let release: (value: ConversationExport) => void = () => {};
+        from.answer = new Promise((resolve) => {
+          release = resolve;
+        });
+        const memory = memoryConversations();
+        let left = failures;
+        const to: ConversationStore = {
+          ...memory,
+          delete: async (id, signal) => {
+            if (left > 0) {
+              left -= 1;
+              throw new Error('Secret question');
+            }
+            return memory.delete(id, signal);
+          },
+        };
+        const reading = importOnReturn({ from, to }).page('conv_old');
+        await vi.waitFor(() => expect(from.exports).toEqual(['conv_old']));
+        // Deleted at the source alone: the wrapper's own delete would use up a failure here.
+        await from.delete('conv_old');
+        release({ outcome: 'found', conversation: old(), leftOut: 0 });
+        const failed = await failure(reading);
+        if (failures === 1) {
+          expect(gone(failed)).toBe(true);
+          expect(await memory.info('conv_old')).toBeUndefined();
+          expect(error).not.toHaveBeenCalled();
+        } else {
+          expect(error).toHaveBeenCalledTimes(1);
+          expect(String(error.mock.calls[0]?.[0])).toContain('conversation conv_old');
+          expect(String(error.mock.calls[0]?.[0])).not.toContain('Secret');
+        }
+      }
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it('serves the copy a bulk copy stored while the export found the original deleted', async () => {
     const from = source();
     let release: (value: ConversationExport) => void = () => {};

@@ -3,6 +3,7 @@ import { type ConversationExporter, conversationExporter } from './export';
 import { conversationGone } from './owner';
 import type { ConversationStore } from './port';
 import { historyReader } from './provider-history';
+import { removeCopy } from './remove-copy';
 
 export interface ImportOnReturnOptions {
   /**
@@ -92,7 +93,7 @@ export function importOnReturn(options: ImportOnReturnOptions): ConversationStor
           // Unknown, so the copy stays: removing it could lose a turn appended to it since.
         }
         if (!gone) return;
-        await to.delete(id, signal);
+        await removeCopy(to, id, signal);
         throw conversationGone();
       }
       case 'refused':

@@ -291,7 +291,7 @@ The admin store keeps **no lead values and no handoff contents** in 0.7. [ADR-00
 
 **Sessions.** The page exchanges either credential at `POST admin/api/session` for an **admin token**: a JWE under `CHAT_SECRET`'s keys with its own type (`askdare-admin+jwt`) and audience, valid 15 minutes, held in memory, sent as `Authorization: Bearer` on every request. No cookies, no storage: a reload signs in again.
 - The token carries a fingerprint of `ADMIN_SECRET` or the allowlisted subject. Rotating the secret, or removing a user from `allow`, ends their sessions at the next request.
-- Session requests are rate-limited per IP and across the app in the limits store (5 a minute, 20 an hour); a wrong secret is compared in constant time; the kill switch closes the console too.
+- Session requests are rate-limited in the limits store: 5 a minute per IP, and 20 an hour across the app, of which only wrong credentials count since 0.10; a wrong secret is compared in constant time; the kill switch closes the console too.
 - **Every admin request is checked by askdare,** whatever the app's own sign-in does (ADR-0016).
 
 **No raw conversation IDs in the browser.** Lists give the console sealed references (JWE, `askdare-admin-ref+jwt`, bound to the admin session's lifetime), and the review read takes only those. This keeps ADR-0004's rule that a browser never chooses a conversation ID, for the owner's browser too.
