@@ -1,5 +1,116 @@
 # @boldare/askdare-upstash
 
+## 0.6.0
+
+### Minor Changes
+
+- 6fd5c0e: `AdminStore` has an optional `liveChats` member: the list of live chats the admin console answers from (ADR-0055). An entry holds the bot, the conversation, the live channel's target, the state (`waiting`, `live` or `missed`), when the chat opened, its latest activity and the name of the colleague who answers. It holds no message text and no visitor's name. Only an app with `admin.console.live` writes to it.
+  
+  The new types are `AdminLiveChat` and `AdminLiveChats`. `memoryAdminStore()`, `postgresAdminStore()` and `upstashAdminStore()` implement them. `adminStoreContract` from `@boldare/askdare/testing` checks them for a store that has the member. A store of your own without it passes as before.
+  
+  Deleting a conversation removes its entry, and `sweep()` removes entries without activity within `admin.retentionDays`. A deleted conversation and a removed chat leave a mark for an hour, so a write that arrives late can't bring the chat back. A mark holds a hash, never the conversation's ID.
+  
+  **Postgres:** the admin part gets migration 5, which adds the tables of the list and changes no existing table. **Run `npx askdare-postgres migrate` (or `migrate()`) before deploying.** Until then deleting a conversation and `sweep()` fail, since both also clear the list, and `askdare doctor` reports the schema as behind. What else fails without this version's migrations is under `@boldare/askdare-postgres`.
+  
+  **Upstash:** no migration. The list lives under `<prefix>admin:`, and no key name holds a conversation ID.
+- 020cdc3: `@boldare/askdare-anthropic` can let Anthropic try another model after a refusal (ADR-0047, decision 4). It is off by default and set per model:
+  
+  ```ts
+  anthropic({ models: { 'claude-sonnet-5-6': { refusalFallback: true } } })
+  ```
+  
+  - When that model declines, Anthropic retries on the model it recommends, a beta of its API. Another model then answers. The visitor gets one answer, and a call the declining model began never runs. A refusal from the last model ends the turn as before.
+  - Not every model has a fallback. `askdare doctor` checks the bot's model, and a model that refuses the option answers `bot_unavailable` with what to change.
+  - Turning the option off later keeps stored conversations working.
+  - Anthropic's API takes the option: its live tests passed. A real handover after a refusal hasn't run live.
+  
+  Every attempt counts in budgets and reports, at its own model's price. `ChatUsageReport` has an optional `usageByModel`: each model's tokens when more than one model ran in a turn. `model` is still the model that answered. `AdminTurnRecord` has the same field. A part without tokens adds no row, and `adminStoreContract` checks that. `memoryAdminStore()`, `postgresAdminStore()` and `upstashAdminStore()` add each part to its model's daily row and count the turn once, so the dashboard prices each part at its model. `adminStoreContract` checks it. A store of your own fails that check until it handles the field, and until then counts the whole turn under `model`. The experimental `ModelEvent` `done` has an optional `attempts` for a call that a provider ran on more than one model.
+- 6c60ba8: `createChatHandler` takes `fallback`, a function that names another model for a bot. When the bot's own model fails for a while, that model answers the rest of the turn (ADR-0047, decision 10). It is off unless set.
+  
+  ```ts
+  const backup = openai({ apiKey: process.env.BACKUP_OPENAI_API_KEY });
+  
+  export const { GET, POST, DELETE } = createChatHandler({
+    bots,
+    conversations: postgresConversations(),
+    fallback: ({ botId }) => (botId === 'support' ? { provider: backup, model: 'your-backup-model' } : undefined),
+  });
+  ```
+  
+  - **When.** The turn's first model call failed after the usual retries, and the bot's provider calls the failure temporary, such as a rate limit, a server error, an overload, a timeout or a lost connection. Nothing had reached the visitor and no tool had run. Never after a refusal, a blocked message, a spend limit or another setup error. Never in a turn that answers an approval card, in a compacted conversation, or for `askdare eval`. The console's playground falls back like the chat.
+  - **For how long.** The rest of that turn. The next turn tries the bot's own model first.
+  - **What it takes.** `{ provider, model }`: any provider that `provider` takes, and a model as `defineBot` takes it. The bot's own model settings don't carry over. The function gets `{ botId }` only, and returns `undefined` for a bot without a fallback.
+  - **What it needs.** A conversation store that keeps items, and `files` for bots with attachments. `createChatHandler` throws otherwise.
+  - **Checks.** The bot is checked on the fallback's provider, with the fallback's model, when it first gets it. `askdare doctor` checks it too, after a line that says where the conversation goes.
+  - **When the fallback can't be had.** When the function fails or the bot fails its checks, the turn ends with the bot's own error. `onError` also gets `bot_unavailable` in askdare's words, never the function's error. When the fallback's own call fails, the turn ends with that error.
+  - **Reports.** `onUsage` gets the model that answered, and `fallbackFrom: { model, provider }` names the bot's own. `onError` still gets the bot's own failure. The fallback's call reserves its own budget. A turn that moved has no `costUsd`, since the bot's failed call may have been billed.
+  - **Privacy.** The conversation goes to the fallback's provider, which is a second company when it isn't the bot's own. The earlier reasoning stays behind, and the prompt cache starts empty.
+  
+  Admin store: `AdminTurnRecord` has `fallback?: true`, and `AdminDayRow` has `fallbackTurns?: number`, the turns that moved to a fallback model, on that model's row. A row without it reads as 0. `memoryAdminStore()`, `postgresAdminStore()` and `upstashAdminStore()` count them. **A store of your own must count them too, or it fails `adminStoreContract`:** add each turn with `fallback` to `fallbackTurns` in the row of the model that answered. The dashboard of `@boldare/askdare-admin` shows them with the turns.
+  
+  **Postgres:** admin migration 6 adds `fallback_turns` to the daily turn table, with a default of 0. Run `npx askdare-postgres migrate` before you deploy. Until then this version can't write turns to the admin store or read the dashboard's days, though the chat goes on.
+  
+  **Upstash:** no migration.
+  
+  Bots without `fallback` behave as before.
+- 4d63448: The admin console can keep each bot's live chat settings, so the people who answer change them without a deploy (ADR-0057). Off unless `admin.console.live.settings` is set. Without it, nothing changes and nothing more is read.
+  
+  - `settings: true`, or `{ role, fields }`. `role` is the least role that may change them, `'owner'` by default. Others who may answer read them. `fields` lists which of `enabled`, `answerIn`, `waitMinutes`, `idleMinutes`, `names` and `message` can be changed, all by default.
+  - The code gives each value and the console an override. A saved value applies on every instance within 30 seconds, for new requests. An open chat keeps its place, and its timeouts follow the new values.
+  - `enabled: false` treats a request as one made while nobody is available, and keeps a handoff form sent meanwhile as a message. Open chats go on. `message` replaces `handoff.unavailable.message`, for a bot that sets `handoff.unavailable`.
+  - Every stored value is checked as the code's options are. One that no longer passes is ignored for the code's value, and `onError` hears the bot and the field. When the store can't be read, the last values read stay, or the code's before any. A chat never fails because of a setting.
+  - A save checks the role, the bot's scope and `fields` on the server, and refuses to save over a change made since the read. `onAction` hears `{ action: 'settings', subject, bot, fields, at }`, with the fields' names and never their values. `ChatConsoleAction` is a union for this.
+  - `askdare doctor` names the fields the console overrides for each bot, and warns about a stored value that no longer passes.
+  - `AdminStore` has an optional `liveSettings` member with `get(bots)` and `put(bot, value, expectedVersion)`. New types: `AdminLiveSettings`, `AdminLiveSettingsRecord`, `AdminLiveSettingsChange` and `AdminLiveSettingsPut`, and from `@boldare/askdare/next`, `ChatHandlerAdminConsoleLiveSettingsOptions` and `ChatConsoleLiveSetting`. `memoryAdminStore()`, `postgresAdminStore()` and `upstashAdminStore()` implement it, and `adminStoreContract` checks it for a store that has it. `settings` with a store without it stops the route from loading.
+  
+  **Postgres:** the admin part gets migration 7, which adds the table `askdare_admin_live_settings` and changes no existing table. **Run `npx askdare-postgres migrate` (or `migrate()`) before deploying.** Until then the settings can't be read or saved, so the code's values apply, and `askdare doctor` reports the schema as behind.
+  
+  **Upstash:** no migration. The settings live in one hash under `<prefix>admin:`, keyed by bot, with no expiry.
+
+### Patch Changes
+
+- 69203ec: The guides explain live chat answered in the admin console (`admin.console.live`).
+  
+  - `docs/handoff.md` has a section "In the admin console": a setup in ten minutes, one table of the console's options with their defaults and ranges, where each bot's chats open with `answerIn`, how the team hears of a chat, when a person is offered, replying, failures, startup refusals and warnings, and joining a chat nobody asked for. It also has a table of `handoff.live`'s options, the report's `live`, and the live channel's optional `post`.
+  - `docs/admin.md` has the Live view, a colleague's `name` in the sign-in token, sessions renewed up to `sessionHours`, a reviewer's replies, the list of live chats in the admin store, and each rule a store of your own follows, as a list.
+  - `docs/costs.md` counts the console's polls and store reads per store. `docs/privacy.md` covers the list of live chats and colleagues' names. `THREAT_MODEL.md` has T60, and `llms.txt` and the agent skill mention `admin.console.live`.
+  - The Upstash README names the keys of the list of live chats.
+- 492b717: The README and the `pollMs` comment of `upstashTurnLog()` now say what a waiting reader costs. Upstash bills each check as three commands, not one, so a visitor resuming a running answer uses about 20 commands a second at the default interval. Nothing changes in the code.
+- Updated dependencies [6fd5c0e]
+- Updated dependencies [4772544]
+- Updated dependencies [7b7207f]
+- Updated dependencies [020cdc3]
+- Updated dependencies [8fc1138]
+- Updated dependencies [480e07e]
+- Updated dependencies [3d5ec90]
+- Updated dependencies [5d81d63]
+- Updated dependencies [9a8c2a5]
+- Updated dependencies [269ee4f]
+- Updated dependencies [6abca99]
+- Updated dependencies [6d69c26]
+- Updated dependencies [69203ec]
+- Updated dependencies [9ca1f1d]
+- Updated dependencies [6c60ba8]
+- Updated dependencies [9fb7455]
+- Updated dependencies [a94c799]
+- Updated dependencies [d8f32c1]
+- Updated dependencies [33ba7e3]
+- Updated dependencies [4d63448]
+- Updated dependencies [d195059]
+- Updated dependencies [2e9c49c]
+- Updated dependencies [bf83ccf]
+- Updated dependencies [e87a8fa]
+- Updated dependencies [b924284]
+- Updated dependencies [14e8bce]
+- Updated dependencies [b8649a3]
+- Updated dependencies [115c91d]
+- Updated dependencies [4327897]
+- Updated dependencies [54ffc92]
+- Updated dependencies [b600f45]
+- Updated dependencies [71eb8de]
+- Updated dependencies [984fb01]
+  - @boldare/askdare@0.10.0
+
 ## 0.5.0
 
 ### Minor Changes
