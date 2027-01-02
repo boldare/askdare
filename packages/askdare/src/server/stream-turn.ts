@@ -68,7 +68,10 @@ export interface StreamTurnOptions {
    * checks, as the visitor would have seen them.
    */
   readonly onEvent?: ((event: ProtocolEvent) => void) | undefined;
-  /** The eval path only: what the turn's searches returned and its answer cited. */
+  /**
+   * What the turn's searches returned and its answer cited: for the eval path, and for a chat turn
+   * whose check reads the sources. Absent otherwise, so a bot without checks keeps no passage text.
+   */
   readonly observe?: TurnObserver | undefined;
   /** Already validated user message; empty when only files are sent, or with `approval`. */
   readonly text: string;

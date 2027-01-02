@@ -2,6 +2,7 @@ import { AskdareError } from '../../errors';
 import type { ModelGateway, TurnRequest } from '../../gateway';
 import type { TurnPort } from '../../turn/port';
 import { runTurn } from '../../turn/run-turn';
+import { check } from '../check';
 import type { OpenAIClientOptions } from '../client';
 import { evalInputs } from '../eval-inputs';
 import { grade } from '../grader';
@@ -38,6 +39,7 @@ export function createProfileGateway(options: ProfileGatewayOptions): ModelGatew
     turnPort,
     diagnose: (request) => diagnoseProfile(client, profile, request, givenKey === true),
     grade: (request) => grade(client, request, profile),
+    check: (request) => check(client, request, profile),
     evalInputs: (request) => evalInputs(request, profile),
   };
 }

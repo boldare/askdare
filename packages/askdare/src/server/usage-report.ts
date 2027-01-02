@@ -56,6 +56,30 @@ export interface ChatCompactionReport {
 }
 
 /**
+ * One check of a turn's answer (ADR-0052, decision 10). Labels and counters only, never the
+ * answer, an amount, a matched word or the checking model's reasoning. Narrow by `kind`: later
+ * checks add entries of their own.
+ */
+export interface ChatCheckReport {
+  readonly kind: 'commitments';
+  /**
+   * - `passed`: the answer was shown as written.
+   * - `replaced`: the visitor got the site's fixed text.
+   * - `would_replace`: in `observe`, what `enforce` would have replaced.
+   * - `failed`: the check couldn't run.
+   */
+  readonly outcome: 'passed' | 'replaced' | 'would_replace' | 'failed';
+  /** Whether the rules in code or the check's model decided. */
+  readonly by: 'rules' | 'model';
+  readonly topics: readonly ('price' | 'refund' | 'rule')[];
+  /** The model that checked, when one was called. */
+  readonly model?: string | undefined;
+  /** What the check's model used. Apart from the turn's `usage`, like a compaction's. */
+  readonly usage?: ChatTokenUsage | undefined;
+  readonly durationMs: number;
+}
+
+/**
  * One chat turn, as `onUsage` receives it (ADR-0012). It carries counters, timings and
  * pseudonyms only: never message text, tool arguments or results, IP addresses or raw IDs.
  */
@@ -125,7 +149,7 @@ export interface ChatUsageReport {
    * What the provider says it charged for the turn, in US dollars (ADR-0042). Set only when every
    * model call of the turn reported a charge, so it is never a partial sum. Absent on OpenAI, which
    * reports none, for a turn whose call was tried again because the first attempt got no answer,
-   * and for calls on your own upstream key at OpenRouter.
+   * and for calls on your own upstream key at OpenRouter. It leaves out the checks.
    */
   readonly costUsd?: number | undefined;
   /**
@@ -133,6 +157,11 @@ export interface ChatUsageReport {
    * once it has ended, up to a minute and a half after the turn.
    */
   readonly compaction?: ChatCompactionReport | undefined;
+  /**
+   * The checks of the turn's answer (ADR-0052, decision 10), when the bot has any. Their usage is
+   * apart from `usage`, `usageByModel` and `costUsd`, like a compaction's.
+   */
+  readonly checks?: readonly ChatCheckReport[] | undefined;
 }
 
 /**

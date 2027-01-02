@@ -49,15 +49,17 @@ export interface AdminTurnRecord extends AdminRecordKey {
   readonly outcome: 'completed' | 'stopped' | 'failed';
   readonly finishReason?: MessageEndReason | undefined;
   readonly errorCode?: ErrorCode | undefined;
-  /** The turn's usage plus its compaction's, if any. */
+  /** The turn's usage plus its compaction's and its checks', if any. */
   readonly usage: ChatTokenUsage;
   /**
-   * Each model's part of `usage` when more than one model ran in the turn, as `onUsage` reports it,
-   * with a compaction's usage in `model`'s part. A valid split has 2 to 8 parts, each with a model
-   * name of 1 to 200 characters and whole counts from 0, that sum to `usage` field by field. A
-   * store adds each part to that model's daily row and counts the turn only in `model`'s row, which
-   * gets zeros when no part names it. A part without tokens adds no row. It ignores any other split
-   * and counts all of `usage` under `model`, as a store that doesn't know the field does.
+   * Each model's part of `usage` when more than one model ran in the turn, a check's model
+   * included: the split `onUsage` reports, with a compaction's usage in `model`'s part, and each
+   * check's in the part of the model that checked, or in `model`'s when it would make a ninth
+   * part. A valid split has 2 to 8 parts, each with a model name of 1 to 200 characters and whole
+   * counts from 0, that sum to `usage` field by field. A store adds each part to that model's daily
+   * row and counts the turn only in `model`'s row, which gets zeros when no part names it. A part
+   * without tokens adds no row. It ignores any other split and counts all of `usage` under `model`,
+   * as a store that doesn't know the field does.
    */
   readonly usageByModel?:
     | readonly { readonly model: string; readonly usage: ChatTokenUsage }[]
@@ -81,7 +83,8 @@ export interface AdminTurnRecord extends AdminRecordKey {
   readonly costUsd?: number | undefined;
   /**
    * The turn may have cost more than `costUsd`, or something without one: a model call that was
-   * stopped, failed or tried again reported no charge, and may have been billed.
+   * stopped, failed or tried again reported no charge, and may have been billed, or a check of the
+   * answer used tokens, whose charge isn't in `costUsd`.
    */
   readonly costPartial?: true | undefined;
   readonly steps: number;

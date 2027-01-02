@@ -3,6 +3,7 @@ import type { ModelGateway, TurnRequest } from '../gateway';
 import type { TurnPort } from '../turn/port';
 import { runTurn } from '../turn/run-turn';
 import { deleteFiles, FILE_TTL_SECONDS } from './attachments';
+import { check } from './check';
 import { createOpenAIClient, type OpenAIClientOptions } from './client';
 import { compactConversation } from './compaction';
 import { diagnoseBot, diagnoseService } from './diagnose';
@@ -78,6 +79,8 @@ export function createOpenAIGateway(options: OpenAIGatewayOptions): ModelGateway
     diagnoseService: (request) => diagnoseService(client, request, options.givenKey === true),
 
     grade: (request) => grade(client, request),
+
+    check: (request) => check(client, request),
 
     evalInputs: (request) => evalInputs(request),
 

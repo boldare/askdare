@@ -13,6 +13,7 @@ import type {
 } from '../admin/port';
 import type { Bot } from '../bot/define-bot';
 import { AskdareError } from '../errors';
+import type { TokenUsage } from '../gateway';
 import { addUsage } from '../usage';
 import { hookError, type TurnRecordInput } from './stream-turn';
 import type { ChatUsageReport } from './usage-report';
@@ -54,20 +55,42 @@ export function unanswered(
 
 type UsageSplit = NonNullable<ChatUsageReport['usageByModel']>;
 
+/** The most parts a store takes in a split (`AdminTurnRecord.usageByModel`). */
+const MAX_PARTS = 8;
+
+/** The checks that report usage, which the record adds to the turn's. */
+const checkUsages = (report: ChatUsageReport): { model: string; usage: TokenUsage }[] =>
+  (report.checks ?? []).flatMap((check) =>
+    check.usage ? [{ model: check.model ?? report.model, usage: check.usage }] : [],
+  );
+
 /**
- * The report's usage per model, with its compaction's usage in `model`'s part, so the parts still
- * sum to the record's `usage`.
+ * The record's usage per model, so the parts still sum to the record's `usage`: the report's
+ * split, with a compaction's usage in `model`'s part and each check's in its own model's part. A
+ * check on another model than `model` makes a split of a report without one. A check that would
+ * make a ninth part goes in `model`'s. Undefined when all of the usage is `model`'s.
  */
-function splitWithCompaction(report: ChatUsageReport, split: UsageSplit): UsageSplit {
-  const { compaction, model } = report;
-  if (!compaction) return split;
-  const named = split.some((part) => part.model === model);
-  return [
-    ...split.map((part) =>
-      part.model === model ? { model, usage: addUsage(part.usage, compaction.usage) } : part,
-    ),
-    ...(named ? [] : [{ model, usage: compaction.usage }]),
-  ];
+function recordSplit(report: ChatUsageReport): UsageSplit | undefined {
+  const { compaction, model, usageByModel } = report;
+  const parts = new Map<string, TokenUsage>();
+  const add = (name: string, usage: TokenUsage): void => {
+    const into = parts.has(name) || parts.size < MAX_PARTS ? name : model;
+    const known = parts.get(into);
+    parts.set(into, known ? addUsage(known, usage) : usage);
+  };
+  for (const part of usageByModel ?? [{ model, usage: report.usage }]) add(part.model, part.usage);
+  if (compaction) add(model, compaction.usage);
+  for (const check of checkUsages(report)) add(check.model, check.usage);
+  if (!usageByModel && parts.size < 2) return undefined;
+  return Array.from(parts, ([name, usage]) => ({ model: name, usage }));
+}
+
+/** The provider's charge as the record keeps it, when it keeps one. */
+function recordCharge(turn: TurnRecordInput, checked: boolean): TurnRecordInput['charged'] {
+  // Not with a compaction, whose usage is in the record but whose charge is not.
+  if (turn.usage.compaction || !turn.charged) return undefined;
+  // A check's charge isn't in it either, so the turn may have cost more.
+  return checked ? { ...turn.charged, costPartial: true } : turn.charged;
 }
 
 export function adminWriter(
@@ -111,6 +134,8 @@ export function adminWriter(
       // A turn that failed before its conversation existed has nothing to key a record by.
       if (conversationId === undefined) return;
       const report = turn.usage;
+      const checks = checkUsages(report);
+      const split = recordSplit(report);
       const key = {
         bot: bot.id,
         conversationId,
@@ -129,16 +154,14 @@ export function adminWriter(
               outcome: report.outcome,
               ...(report.finishReason ? { finishReason: report.finishReason } : {}),
               ...(report.errorCode ? { errorCode: report.errorCode } : {}),
-              usage: report.compaction
-                ? addUsage(report.usage, report.compaction.usage)
-                : report.usage,
-              ...(report.usageByModel
-                ? { usageByModel: splitWithCompaction(report, report.usageByModel) }
-                : {}),
+              usage: [
+                ...(report.compaction ? [report.compaction.usage] : []),
+                ...checks.map((check) => check.usage),
+              ].reduce(addUsage, report.usage),
+              ...(split ? { usageByModel: split } : {}),
               ...(report.webSearchCalls ? { webSearchCalls: report.webSearchCalls } : {}),
               ...(report.fallbackFrom ? { fallback: true } : {}),
-              // Not with a compaction, whose usage is in the record but whose charge is not.
-              ...(report.compaction ? {} : turn.charged),
+              ...recordCharge(turn, checks.length > 0),
               steps: report.steps,
               tools: report.tools.map(({ name, outcome }) => ({ name, outcome })),
               citations: turn.citations,

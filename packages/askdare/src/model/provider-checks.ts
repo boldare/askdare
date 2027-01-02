@@ -20,6 +20,14 @@ export interface ProviderSetup {
   readonly services?: { readonly transcription: boolean; readonly moderation: boolean } | undefined;
 }
 
+/** A model the app named for a check of a bot's answers (ADR-0052, decision 4). */
+export interface CheckModel {
+  /** The option that names it, for the message, such as `guardrails.commitments.model`. */
+  readonly setting: string;
+  readonly model: string;
+  readonly settings: ModelSettings;
+}
+
 /** Why a model ID is refused at startup, after "its model …", and what to do instead. */
 export interface RefusedModel {
   readonly problem: string;
@@ -38,7 +46,10 @@ export interface CheckedProvider {
   readonly inlineFiles: boolean;
   /** Why bots and the grader may not use a model ID. Absent: no model is refused. */
   readonly refusedModel?: ((id: string) => RefusedModel | undefined) | undefined;
-  /** Whether a model follows a JSON schema, so it may grade. Absent: `eval.grader` isn't checked. */
+  /**
+   * Whether a model follows a JSON schema, so it may grade or check. Absent: neither `eval.grader`
+   * nor a check's model is checked.
+   */
   readonly structuredOutputs?: ((id: string) => boolean) | undefined;
 }
 
@@ -67,7 +78,7 @@ function unsupportedSetting(
   return undefined;
 }
 
-/** What to do about an unsupported setting of `defineBot` or `eval.grader`. */
+/** What to do about an unsupported setting of `defineBot`, `eval.grader` or a check's model. */
 function settingFix(setting: UnsupportedSetting, where: string): string {
   const { efforts } = setting;
   if (efforts === undefined) return `Remove it from ${where}.`;
@@ -80,12 +91,14 @@ function settingFix(setting: UnsupportedSetting, where: string): string {
 /**
  * Refuses, at startup, a bot that uses what its provider doesn't have (ADR-0042, decision 4):
  * nothing is silently dropped. A function of one bot and one provider, so that a resolver can run
- * it when it first returns a provider. A profile and an adapter get the same words.
+ * it when it first returns a provider. A profile and an adapter get the same words. `checks` are
+ * the models the bot's checks run on, held to the grader's rules.
  */
 export function checkProviderSupport(
   bot: Bot,
   provider: CheckedProvider,
   setup: ProviderSetup,
+  checks: readonly CheckModel[] = [],
 ): void {
   const { label } = provider;
   const refuse = (problem: string, fix: string): never => {
@@ -143,19 +156,22 @@ export function checkProviderSupport(
   if (setup.eval?.serviceTier !== undefined) {
     refuse("but eval.serviceTier 'flex' is OpenAI's", 'Remove eval.serviceTier.');
   }
-  const grader = setup.eval?.grader;
   const { structuredOutputs } = provider;
-  if (grader && structuredOutputs) {
-    checkModel(grader.model, "eval.grader's");
-    if (!structuredOutputs(grader.model)) {
+  /** A model that must follow a JSON schema: the grader's, or a check's. */
+  const checkStructured = ({ setting, model, settings }: CheckModel): void => {
+    // Only profiles and adapters have the flag: OpenAI has none.
+    if (!structuredOutputs) return;
+    checkModel(model, `${setting}'s`);
+    if (!structuredOutputs(model)) {
       refuse(
-        `but eval.grader's model "${grader.model}" isn't marked structuredOutputs: true in the provider's models`,
-        'Pick a model with structured outputs, copy its entry from the docs, or remove eval.grader.',
+        `but ${setting}'s model "${model}" isn't marked structuredOutputs: true in the provider's models`,
+        `Pick a model with structured outputs, copy its entry from the docs, or remove ${setting}.`,
       );
     }
-    const graderSetting = unsupportedSetting(grader.settings, provider);
-    if (graderSetting !== undefined) {
-      refuse(graderSetting.problem, settingFix(graderSetting, 'eval.grader'));
-    }
-  }
+    const unsupported = unsupportedSetting(settings, provider);
+    if (unsupported !== undefined) refuse(unsupported.problem, settingFix(unsupported, setting));
+  };
+  const grader = setup.eval?.grader;
+  if (grader) checkStructured({ setting: 'eval.grader', ...grader });
+  for (const each of checks) checkStructured(each);
 }

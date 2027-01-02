@@ -212,9 +212,10 @@ export interface TurnRequest {
    */
   readonly serviceTier?: 'flex' | undefined;
   /**
-   * The eval path only (ADR-0035): what the turn's searches returned and what the answer cited,
-   * with knowledge paths and passage text, which the protocol never carries. Never set for the
-   * chat or the console.
+   * What the turn's searches returned and what the answer cited, with knowledge paths and passage
+   * text, which the protocol never carries. Set on the eval path (ADR-0035), and for a chat turn
+   * whose check reads the sources (ADR-0052, decision 4). Absent otherwise, so a bot without
+   * checks keeps no passage text.
    */
   readonly observe?: TurnObserver | undefined;
   /**
@@ -250,7 +251,7 @@ export interface TurnApprovalAnswer extends ApprovalCall {
 /** Who runs a turn: a visitor's chat, the console's playground, or `askdare eval`. */
 export type TurnSource = 'chat' | 'console' | 'eval';
 
-/** A source a search of the turn returned, as the eval path sees it. */
+/** A source a search of the turn returned, as the eval path or a check sees it. */
 export interface SearchedSource {
   /** `file:<id>` for a vector store's file, `passage:<id>` for an own index's passage. */
   readonly key: string;
@@ -260,7 +261,7 @@ export interface SearchedSource {
   readonly text: string;
 }
 
-/** A source the answer cites, as the eval path sees it: once per file or passage. */
+/** A source the answer cites, as the eval path or a check sees it: once per file or passage. */
 export interface CitedSource {
   /** The `[n]` the visitor sees; several files or passages of one page share it. */
   readonly index: number;
@@ -272,7 +273,10 @@ export interface CitedSource {
   readonly text: string | undefined;
 }
 
-/** Receives what eval needs to know about a turn's knowledge (ADR-0035, decision 1). */
+/**
+ * Receives what eval (ADR-0035, decision 1) or a check (ADR-0052, decision 4) needs to know about
+ * a turn's knowledge. Only those turns have one.
+ */
 export interface TurnObserver {
   searched(source: SearchedSource): void;
   cited(citation: CitedSource): void;
@@ -457,6 +461,44 @@ export interface GradeResult {
   readonly usageMissing?: true | undefined;
 }
 
+/** One check call (ADR-0052, decision 4): a structured verdict about a turn that already ran. */
+export interface CheckRequest {
+  /** The check's name, such as `commitments`: the schema's name and the cache key's suffix. */
+  readonly name: string;
+  /** The model the app named for the check. Never the client's choice. */
+  readonly model: string;
+  readonly modelSettings: ModelSettings;
+  /** Core's prompt: trusted. */
+  readonly instructions: string;
+  /** The turn's text, JSON-encoded inside ADR-0019's wrapper: untrusted. */
+  readonly input: string;
+  /** A strict JSON Schema for the output. */
+  readonly schema: Readonly<Record<string, unknown>>;
+  readonly maxOutputTokens: number;
+  readonly safetyIdentifier: string;
+  /** Aborts at the caller's abort and at the check's deadline. */
+  readonly signal: AbortSignal;
+}
+
+export interface CheckResult {
+  /**
+   * - `ok`: the output parsed as JSON.
+   * - `refused`: the model refused.
+   * - `incomplete`: the output was cut off (`maxOutputTokens`, or the provider stopped it).
+   * - `malformed`: no text, text that isn't JSON, or an answer the provider says broke the schema.
+   */
+  readonly outcome: 'ok' | 'refused' | 'incomplete' | 'malformed';
+  /** The output parsed as JSON. Only with `ok`. */
+  readonly output?: unknown;
+  /** The model that checked, as the provider reports it. */
+  readonly model: string | undefined;
+  readonly usage: TokenUsage;
+  /** What the provider says it charged, in US dollars. Absent on OpenAI (ADR-0042). */
+  readonly costUsd?: number | undefined;
+  /** As in {@link StepRecord}. */
+  readonly usageMissing?: true | undefined;
+}
+
 /** What `askdare doctor` checks for one bot: the features it uses, with the server's key. */
 export interface DiagnoseRequest {
   readonly model: string;
@@ -540,6 +582,12 @@ export interface ModelGateway {
    * refused on this provider path.
    */
   grade?(request: GradeRequest): Promise<GradeResult>;
+  /**
+   * Checks a turn's answer with one structured output on the bot's own provider (ADR-0052,
+   * decision 4). It has no deadline of its own: `request.signal` carries the caller's. An abort
+   * throws as the caller's abort does. Absent: this provider path can't check.
+   */
+  check?(request: CheckRequest): Promise<CheckResult>;
   /**
    * What every step of an eval turn sends besides the conversation, as JSON data, for the eval
    * fingerprint. Throws when the instructions throw. Absent: the fingerprint is unknown and every
