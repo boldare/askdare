@@ -1,5 +1,353 @@
 # @boldare/askdare
 
+## 0.10.0
+
+### Minor Changes
+
+- 6fd5c0e: `AdminStore` has an optional `liveChats` member: the list of live chats the admin console answers from (ADR-0055). An entry holds the bot, the conversation, the live channel's target, the state (`waiting`, `live` or `missed`), when the chat opened, its latest activity and the name of the colleague who answers. It holds no message text and no visitor's name. Only an app with `admin.console.live` writes to it.
+  
+  The new types are `AdminLiveChat` and `AdminLiveChats`. `memoryAdminStore()`, `postgresAdminStore()` and `upstashAdminStore()` implement them. `adminStoreContract` from `@boldare/askdare/testing` checks them for a store that has the member. A store of your own without it passes as before.
+  
+  Deleting a conversation removes its entry, and `sweep()` removes entries without activity within `admin.retentionDays`. A deleted conversation and a removed chat leave a mark for an hour, so a write that arrives late can't bring the chat back. A mark holds a hash, never the conversation's ID.
+  
+  **Postgres:** the admin part gets migration 5, which adds the tables of the list and changes no existing table. **Run `npx askdare-postgres migrate` (or `migrate()`) before deploying.** Until then deleting a conversation and `sweep()` fail, since both also clear the list, and `askdare doctor` reports the schema as behind. What else fails without this version's migrations is under `@boldare/askdare-postgres`.
+  
+  **Upstash:** no migration. The list lives under `<prefix>admin:`, and no key name holds a conversation ID.
+- 4772544: New package `@boldare/askdare-anthropic`: bots on Claude, straight from Anthropic's API with its official SDK (ADR-0047). Pass `anthropic()` as `provider` in `createChatHandler`, for every bot or from a provider function.
+  
+  ```ts
+  import { anthropic } from '@boldare/askdare-anthropic';
+  import { createChatHandler } from '@boldare/askdare/next';
+  
+  export const { GET, POST, DELETE } = createChatHandler({
+    bots,
+    conversations: postgresConversations(),
+    provider: anthropic(), // ANTHROPIC_API_KEY, read on the first request
+  });
+  ```
+  
+  - **Options.** `apiKey`: a given key is the only one used, and an empty one answers `bot_unavailable`. `baseURL`: https, or http on this machine. `models`: `{ [id]: { replies: 'off' } }` turns reply options off for a model. Otherwise they are asked for before the answer.
+  - **What it sends.** Text and tools, prompt caching with a 5-minute lifetime, `model.reasoning.effort` as Claude's effort (`low` to `max`), and the end-user pseudonym OpenAI gets. Claude's reasoning goes back only where everything before it is unchanged. Instructions that change between turns cost the earlier reasoning and part of the cache, and outside production it warns once.
+  - **Output limit.** 4,096 tokens per call unless the bot sets `limits.maxOutputTokens`, and 1,024 on a turn's last step. Budgets reserve as much and settle on real usage.
+  - **A declined answer** ends with `content_filter`. None of its calls run, and later requests leave that turn out.
+  - **Errors.** A bad key, an unknown model, no credits or a spend limit answer `bot_unavailable`. A conversation too long for the model answers `error.conversationTooLong`. Rate limits, overload and server errors answer `upstream_error` with `Retry-After`.
+  - **Keys.** It reads `ANTHROPIC_API_KEY` only when no `apiKey` is given, and honours none of the SDK's other variables: not its base URL, custom headers, log level, tracing or other credentials. Only known headers go out, the key's last. Redirects aren't followed, and errors are logged without their message.
+  - **`askdare doctor`** checks the key and each bot's model with the free models endpoint. Then one free token count with a system message finds an account without credits and a model that refuses such messages.
+  - **Refused at startup:** no conversation store of your own, `knowledge.vectorStoreId`, `webSearch`, `moderation` and `voice` unless `services` names them, `attachments` without `files`, `limits.compactAt`, `eval.serviceTier`, `model.verbosity`, and an effort Claude doesn't take.
+  - **No charged cost.** Anthropic returns tokens, not a price. Set `prices`, with `cacheWrite`, in the admin dashboard.
+  
+  In `@boldare/askdare`, for model adapters (experimental):
+  
+  - `ModelCall.maxOutputTokens` is `undefined` when the bot sets no `limits.maxOutputTokens` and the call isn't a turn's last step. The adapter then sends `capabilities.defaultMaxOutputTokens`.
+  - `ModelCapabilities.reasoningEfforts` lists the values of `model.reasoning.effort` an adapter takes. A bot with another value is refused at startup.
+  - `modelAdapterContract` checks that an adapter answers a call without an output limit.
+  
+  Bots on OpenAI and OpenRouter send and behave as before.
+- 7b7207f: `@boldare/askdare-anthropic` now takes attachments, answers from your own knowledge index and grades eval runs (ADR-0047, decision 4).
+  
+  - **Attachments.** With `files` in `createChatHandler`, a bot on Claude takes images (PNG, JPEG, WebP and GIF) and PDFs. Every turn sends their bytes inline from your file store, never to Anthropic's Files API. Without `files`, `attachments` is still refused at startup. A file Claude can't read answers "This message cannot be processed.", and later turns leave that message out.
+  - **Knowledge.** `knowledge.index` works as on OpenAI. Claude searches your index and cites with askdare's own markers, which survive a reload and a change of provider. `knowledge.vectorStoreId` stays refused.
+  - **The eval grader.** `anthropic({ models: { [id]: { structuredOutputs: true } } })` lets that model grade eval runs with Claude's structured outputs. `eval.grader` on a model without it is refused at startup, as on OpenRouter.
+  
+  ```ts
+  provider: anthropic({ models: { 'claude-sonnet-5-6': { structuredOutputs: true } } }),
+  eval: { grader: { model: { id: 'claude-sonnet-5-6', reasoning: { effort: 'low' } } } },
+  ```
+  
+  In `@boldare/askdare`, for model adapters (experimental):
+  
+  - `capabilities.model(id)` may return `structuredOutputs: true`. Such a model may be `eval.grader`. askdare sends it one call with `outputSchema`, no tools and the grader's prompt, and reads the verdicts from its answer. `eval.grader` on a model without it is refused at startup, or answers `bot_unavailable` when a provider function first returns the adapter. Before, every adapter refused graded cases.
+  - `ModelCall.outputSchema` is set on that call. When the provider says the answer broke the schema, end with a `done` without a message. The case is then reported as not graded.
+  
+  Bots on OpenAI and OpenRouter send and behave as before.
+- 020cdc3: `@boldare/askdare-anthropic` can let Anthropic try another model after a refusal (ADR-0047, decision 4). It is off by default and set per model:
+  
+  ```ts
+  anthropic({ models: { 'claude-sonnet-5-6': { refusalFallback: true } } })
+  ```
+  
+  - When that model declines, Anthropic retries on the model it recommends, a beta of its API. Another model then answers. The visitor gets one answer, and a call the declining model began never runs. A refusal from the last model ends the turn as before.
+  - Not every model has a fallback. `askdare doctor` checks the bot's model, and a model that refuses the option answers `bot_unavailable` with what to change.
+  - Turning the option off later keeps stored conversations working.
+  - Anthropic's API takes the option: its live tests passed. A real handover after a refusal hasn't run live.
+  
+  Every attempt counts in budgets and reports, at its own model's price. `ChatUsageReport` has an optional `usageByModel`: each model's tokens when more than one model ran in a turn. `model` is still the model that answered. `AdminTurnRecord` has the same field. A part without tokens adds no row, and `adminStoreContract` checks that. `memoryAdminStore()`, `postgresAdminStore()` and `upstashAdminStore()` add each part to its model's daily row and count the turn once, so the dashboard prices each part at its model. `adminStoreContract` checks it. A store of your own fails that check until it handles the field, and until then counts the whole turn under `model`. The experimental `ModelEvent` `done` has an optional `attempts` for a call that a provider ran on more than one model.
+- 8fc1138: askdare's own chat shows when messages were written (ADR-0058): in the widget, inside a page, on a bot's own embed page and with the headless parts.
+  
+  - By default the messages of a live chat show times, from the request on. A separator names each day ("Today", "Yesterday", then the date, in the visitor's language), unless every message is from today. One small time goes under the last message of each group that one author wrote within five minutes. The full date and time show on hover, focus or a tap, until Escape, and screen readers read them from the time itself. Nothing about times is announced. Other messages show no time unless the bot asks for it. To keep the chat as before, set `widget.times: false`.
+  - `widget.times` in `defineBot` sets where and how. It takes `true`, `false`, `'live'`, `'all'` or an object with `show` (`'live'` by default, `'all'` or `false`), `messages` (`'group'`, `'each'`, `'hover'` or `false`), `days` (`true` by default), `groupMinutes` (1 to 60, default 5) and `clock` (`'auto'`, `'12h'` or `'24h'`). `clock` also sets the time on a live chat's lines. An unknown key or a value out of range stops `defineBot` with the option's name.
+  - Times come from the conversation store. A message sent or received in the open page takes the page's clock until the history has one. On OpenAI Conversations a reloaded message has no time.
+  - New parts: `message-time` (with the full date in `data-full`, and `data-hover` for `messages: 'hover'`), `day` and `day-label`. They take the theme's muted text and border colours.
+  - New in `@boldare/askdare/react`: `MessageTime` and `Day`, with `MessageTimeProps` and `DayProps`. Each takes a function for its content. `ChatMessage` gains `at` and `ChatWidget` gains `times`.
+- 480e07e: The admin console's API answers live chats (ADR-0055). Without `admin.console.live`, the console behaves as before.
+  
+  - With `admin.console.live`, a user with its `role` (`reviewer` by default) and a bot with `handoff.live` in their scope can list the live chats, read one from its first message, reply, end it, take a missed chat off the list and say that they take chats. Every request checks the role, and the bot of the conversation itself.
+  - Such a user's session is renewed while the console is open, up to `sessionHours` (8 by default) from the sign-in. Removing the user, changing their role or bots, or rotating `ADMIN_SECRET` still ends it at the next request. Renewals don't count against the sign-in limits.
+  - With `admin.console.live`, the console reads `name` from the identity token a user signs in with, cleaned as a live channel's names are, and keeps it in the sealed session. Colleagues see it. The visitor sees it only with the bot's `handoff.live.names`.
+  - `admin.console.live.onAction` now hears `join`, `reply`, `end` and `done`, with the subject, the bot, the conversation's ID and the time. Never the text.
+  - A conversation's review in the console shows what the visitor wrote to the team during a live chat.
+- 3d5ec90: The handler can run a live chat that the admin console answers (ADR-0055). Without `admin.console.live`, nothing changes.
+  
+  - `admin.console.live` in `createChatHandler`: `true`, or an object with `role` (`'reviewer'` by default, `'developer'` or `'owner'`), `notify` (by default the app's `onHandoff` when there is no `liveChannel`, a function such as `emailHandoff()`, or `false`), `url`, `offer` (`'always'` or `'open'`), `checkSeconds` (3 to 15, default 5), `sessionHours` (1 to 24 or `false`, default 8) and `onAction`. It needs `admin.store` with `liveChats`. A value out of range or an unknown key stops the route from loading.
+  - A bot with `handoff.live` needs a `liveChannel` or `admin.console.live`. With the console alone, a request opens a chat that only the console can answer, and the notice hears of it first. A bot with a handoff form then needs a notice, since askdare stores no form values. `handoff.live.wholeConversation` still needs a `liveChannel`.
+  - `offer: 'open'` offers a person only while someone who may answer has the console open and takes chats. It is the default without a live channel and without a notice. The bot's own `available` still applies. A bot with 200 open chats offers nobody until one ends. A handoff form sent when nobody is there any more is kept as a message.
+  - With a live channel too, chats open there as before, and the console lists them. If the channel can't open a thread, the chat opens for the console when someone has it open.
+  - `LiveChannel` has an optional `post()`. askdare calls it after a reply written in the console is stored, so the channel's thread shows it. `memoryLiveChannel()` records it and has a `post: false` option.
+  - `ChatHandoffReport` has an optional `live: { url? }` when a request opens a live chat in an app with `admin.console.live`. `emailHandoff()` then says that the visitor is waiting now, with the link. `webhookHandoff()` sends it with the report.
+  - The list of live chats in the admin store is kept up to date. It holds no message text and no visitor's name. Deleting a conversation removes its entry.
+- 5d81d63: The admin console's Live view has **Settings**, where the people who answer change each bot's live chat settings (ADR-0057). It shows with `admin.console.live.settings`. Without that option, the Live view looks and works as before.
+  
+  - For each bot in the user's scope: whether live chat is on, where its chats are answered, the minutes a visitor waits, the minutes before a quiet chat ends, whether visitors see colleagues' names and, for a bot with `handoff.unavailable`, the message while nobody is available. Each field shows the code's value, the saved one and who changed it last and when.
+  - **Save** stores a bot's changed fields at once. **Use the code's value** drops a saved value. A saved value applies to new requests within 30 seconds.
+  - If someone saved the bot's settings after they were read, nothing is saved, and the view shows their change first. Your edits stay for the next Save.
+  - Turning live chat off says what visitors get instead.
+  - A user whose role is below `settings.role` reads the settings only. A field left out of `settings.fields` shows the code's value, marked "Set in code". A saved value that no longer passes its check is marked as not applied.
+  - The settings load in a chunk of their own, the first time they open.
+  
+  No public API changes.
+- 9a8c2a5: The admin console has a Live view (ADR-0055). It shows for a user who may answer live chats, in an app with `admin.console.live`. Without that option, the console looks and works as before.
+  
+  - The list shows the waiting, live and missed chats of the user's bots, with the bot, how long ago the visitor asked and who answers. A chat opens with the whole conversation, older parts page by page, and the bot's reason and summary when it asked for a person.
+  - A reply joins the chat. Enter sends and Shift+Enter breaks the line, up to 4,000 characters. A text that wasn't stored stays in the field, and sending it again stores it once. A second person is asked to confirm before their first message. **End chat** brings the bot back, and **Done** takes a missed chat off the list.
+  - **Taking chats** tells askdare that someone is there, which `offer: 'open'` needs. It starts off, and lapses three minutes after the tab stops answering. The view says so on return.
+  - The number of waiting chats shows on the Live tab and in the page's title. After one click, a new chat also plays a short tone and, where the browser allows it, shows a notification while the tab is hidden. Neither quotes the visitor.
+  - The session is renewed while the console is open, up to `sessionHours`. Drafts stay in the page's memory only, and the view warns in the last 10 minutes of the session.
+- 269ee4f: The admin console shows when messages were written (ADR-0058).
+  
+  - History messages carry an optional `at`, in epoch milliseconds, from the time the conversation store wrote them. It comes in `POST /history`, with a person's messages in `POST /live` and in the console's threads. It is absent when the store doesn't know, as with OpenAI Conversations, so a reloaded message there has no time. Older clients ignore it.
+  - The Live view and the review of a conversation show a separator per day ("Today", "Yesterday", then the date) and one time under each group of messages one author wrote within five minutes. The full date and time show on hover, focus or a tap, until Escape, and screen readers read them from the time itself. Nothing about times is announced. The review no longer prints a date beside each visitor's message.
+  - `admin.console.times` sets where and how. It takes `true`, `false`, `'live'`, `'all'` or an object with `show` (`'all'` by default in the console, `'live'` or `false`), `messages` (`'group'`, `'each'`, `'hover'` or `false`), `days`, `groupMinutes` (1 to 60, default 5) and `clock` (`'auto'`, `'12h'` or `'24h'`). Its type is `MessageTimes`, from `@boldare/askdare` and `@boldare/askdare/next`. An unknown key or a value out of range stops the route from loading, with the option's name.
+- 9ca1f1d: `askdare doctor` warns when a bot's instructions change from one read to the next, on a provider that checks that a conversation is append-only, such as Claude through `@boldare/askdare-anthropic`. It reads every prompt version's instructions twice, at least a second apart, for an anonymous visitor in the bot's language. On such a provider each change between two turns misses the prompt cache and can drop the earlier reasoning, so answers cost more. Instructions with the time to the second, a random value or a counter get the warning. A date or a clock in minutes rarely changes within that second, and the adapter's own warning outside production still sees every change. A version whose instructions throw or return no text on only one of the two reads fails the check. No line quotes the instructions. `doctor` takes up to a second longer for each such bot. Bots on OpenAI and OpenRouter get no new line, and no bot changes at runtime.
+- 6c60ba8: `createChatHandler` takes `fallback`, a function that names another model for a bot. When the bot's own model fails for a while, that model answers the rest of the turn (ADR-0047, decision 10). It is off unless set.
+  
+  ```ts
+  const backup = openai({ apiKey: process.env.BACKUP_OPENAI_API_KEY });
+  
+  export const { GET, POST, DELETE } = createChatHandler({
+    bots,
+    conversations: postgresConversations(),
+    fallback: ({ botId }) => (botId === 'support' ? { provider: backup, model: 'your-backup-model' } : undefined),
+  });
+  ```
+  
+  - **When.** The turn's first model call failed after the usual retries, and the bot's provider calls the failure temporary, such as a rate limit, a server error, an overload, a timeout or a lost connection. Nothing had reached the visitor and no tool had run. Never after a refusal, a blocked message, a spend limit or another setup error. Never in a turn that answers an approval card, in a compacted conversation, or for `askdare eval`. The console's playground falls back like the chat.
+  - **For how long.** The rest of that turn. The next turn tries the bot's own model first.
+  - **What it takes.** `{ provider, model }`: any provider that `provider` takes, and a model as `defineBot` takes it. The bot's own model settings don't carry over. The function gets `{ botId }` only, and returns `undefined` for a bot without a fallback.
+  - **What it needs.** A conversation store that keeps items, and `files` for bots with attachments. `createChatHandler` throws otherwise.
+  - **Checks.** The bot is checked on the fallback's provider, with the fallback's model, when it first gets it. `askdare doctor` checks it too, after a line that says where the conversation goes.
+  - **When the fallback can't be had.** When the function fails or the bot fails its checks, the turn ends with the bot's own error. `onError` also gets `bot_unavailable` in askdare's words, never the function's error. When the fallback's own call fails, the turn ends with that error.
+  - **Reports.** `onUsage` gets the model that answered, and `fallbackFrom: { model, provider }` names the bot's own. `onError` still gets the bot's own failure. The fallback's call reserves its own budget. A turn that moved has no `costUsd`, since the bot's failed call may have been billed.
+  - **Privacy.** The conversation goes to the fallback's provider, which is a second company when it isn't the bot's own. The earlier reasoning stays behind, and the prompt cache starts empty.
+  
+  Admin store: `AdminTurnRecord` has `fallback?: true`, and `AdminDayRow` has `fallbackTurns?: number`, the turns that moved to a fallback model, on that model's row. A row without it reads as 0. `memoryAdminStore()`, `postgresAdminStore()` and `upstashAdminStore()` count them. **A store of your own must count them too, or it fails `adminStoreContract`:** add each turn with `fallback` to `fallbackTurns` in the row of the model that answered. The dashboard of `@boldare/askdare-admin` shows them with the turns.
+  
+  **Postgres:** admin migration 6 adds `fallback_turns` to the daily turn table, with a default of 0. Run `npx askdare-postgres migrate` before you deploy. Until then this version can't write turns to the admin store or read the dashboard's days, though the chat goes on.
+  
+  **Upstash:** no migration.
+  
+  Bots without `fallback` behave as before.
+- 9fb7455: After a live chat that nobody joined, a bot can offer its form for a message, its words and its link. `handoff.unavailable.afterMissed` in `defineBot` turns it on. It needs `handoff.live` and something to offer, and it is off by default. Without it, nothing changes.
+  
+  Once a request has waited `waitMinutes` and nobody joined, the server stores the offer with the chat's `missed` note. askdare's chat shows it right after the line that says nobody could join, and so does a reload. A visitor who already left an email with the request gets the words and the link without the form. The `message` and `link` functions get the request's language and no identity.
+  
+  The message goes where a message left while nobody is available goes. With `onLead`, its source has `why: 'missed'` and `missedId`, the `id` of the request nobody joined. Without `onLead`, `onHandoff` gets it with `available: false`, an `id` of its own and `missedId`. It doesn't count as another handoff. The email and Slack texts of such a report name the missed chat's handoff ID.
+  
+  New: `afterMissed` on `HandoffUnavailable`, `missedId` and `why: 'missed'` on `ChatLeadReport`, `missedId` on `ChatHandoffReport`, and `afterMissed` in `ChatConfig.handoffUnavailable`, which a bot with the option now gets also without the button. Code that switches over every value of `why` needs a case for `'missed'`.
+- a94c799: askdare's own chat acts on `handoff.unavailable` while nobody is available, in the widget, inside a page and with the headless parts.
+  
+  - `HandoffButton` hides while the server says no person is offered (`hide: true` or `'button'`), and comes back with the next answer that offers one. For such a bot it first appears with an answer that offers a person. If it had focus when it went, the message field gets it.
+  - `HandoffStatus` shows your `message` in place of the default text, and your `link` as a real link (part `handoff-link`) that opens in a new tab without a referrer. The chat checks the link again and shows none that isn't `https:`, `mailto:` or `tel:`. A form for a message is titled with your `message`. After a reload the chat shows the same words, in the language they were sent in.
+  - Pressing "Talk to a person" while the handoff's form is open and unsent brings the visitor to that form and sends no request.
+  - For a bot with `handoff.unavailable`, a press sends the chat's language, so `available`, the words, the form and `onHandoff`'s report get the visitor's language, as a handoff by the model does. Other bots send none, as before.
+  
+  The public configuration says whether a bot has `handoff.unavailable` and hides its button, never whether anyone is available. The default look shows a handoff's status after the answer's forms.
+  
+  New: `handoffMessage` and `handoffLink` on `ChatMessage`, `handoffOffered` on `ChatState`, and `handoffUnavailable` on `ChatConfig`.
+- d8f32c1: The site decides what happens while nobody is available. `handoff.unavailable` in `defineBot` has four options. Without it, one thing changes, and only for a bot with forms: the button while its form is open (below).
+  
+  - `hide`: `false` (default), `true` or `'button'`. While nobody is available, the server tells the chat in each answer that no person is offered, in a new `handoff.offer` event and in the history. With `true`, an answer whose check found nobody before its first model call also takes the `handoff` tool from the model, and tells it why. While that check is still running, the tool stays, and a call takes the usual steps of a handoff. With `'button'`, it keeps the tool. `true` loses messages from visitors who would have written, so prefer a form.
+  - `form`: another of the bot's forms for a message left while nobody is available, or `false` for none. Default: `handoff.form`.
+  - `message`: your words in place of the default text or the form's title. Plain text up to 500 characters, as one string, one per language, or a function that gets what `available` gets.
+  - `link`: `{ url, label }`, or a function that returns one. `https:`, `mailto:` and `tel:` only.
+  
+  ```ts
+  handoff: {
+    form: 'contact',
+    available: isOfficeHours,
+    unavailable: {
+      form: 'message',
+      message: { en: 'We answer on weekdays from 9:00.', pl: 'Odpowiadamy w dni robocze od 9:00.' },
+      link: { url: 'https://example.com/book', label: { en: 'Book a call', pl: 'Umów rozmowę' } },
+    },
+  }
+  ```
+  
+  It needs `handoff.available`. The words are stored in the conversation with the outcome, and the history carries them. Don't put personal data in them. A function that throws, runs past `available`'s two seconds or returns something invalid is reported to `onError` by its name only, and the visitor gets the default text or no link. `askdare doctor` warns when the form for a message has no required email or phone field.
+  
+  **For every bot with forms,** pressing "Talk to a person" while the handoff's form is still open and unsent answers with that form, while the conversation's handoff count lasts. That is 30 days from the first time the server read or took the count, so it can end before 30 days have passed since the form was shown. It sends no request and takes no limit. Before, it said "You've already asked for a person".
+  
+  The protocol adds, in version 1, the `handoff.offer` event, `handoff.offered` in the history, `message` and `link` beside a handoff's state, and an optional `locale` in `POST /handoff`. Older clients ignore them. The AI SDK transport and the AG-UI agent don't carry them, and their parts and events are unchanged.
+  
+  New types: `HandoffUnavailable` and `HandoffLink`.
+- 33ba7e3: A bot chooses where its live chats are answered, with `handoff.live.answerIn` (ADR-0057). Without it, nothing changes.
+  
+  - `'both'`, the default, opens a chat wherever `createChatHandler` has set something up, as before: the `liveChannel`, `admin.console.live` or both.
+  - `'channel'` opens it in the `liveChannel` only. The chat stays off the admin console's list, the console can't reply to it or end it, and its handoff report carries no `live`.
+  - `'console'` opens it in the admin console only. Nothing reaches the `liveChannel`: no request, no visitor's message, no reply and no end. The team hears of it through `admin.console.live.notify`, else `onHandoff`, and `offer` takes the default of an app without a channel.
+  - A value that names a place the handler hasn't set up stops the route from loading. So does `'console'` with `wholeConversation`, or with a form whose details nothing would receive.
+  - A chat keeps the place it opened in when the value changes.
+  - `askdare doctor` says where each bot's live chats are answered.
+- 4d63448: The admin console can keep each bot's live chat settings, so the people who answer change them without a deploy (ADR-0057). Off unless `admin.console.live.settings` is set. Without it, nothing changes and nothing more is read.
+  
+  - `settings: true`, or `{ role, fields }`. `role` is the least role that may change them, `'owner'` by default. Others who may answer read them. `fields` lists which of `enabled`, `answerIn`, `waitMinutes`, `idleMinutes`, `names` and `message` can be changed, all by default.
+  - The code gives each value and the console an override. A saved value applies on every instance within 30 seconds, for new requests. An open chat keeps its place, and its timeouts follow the new values.
+  - `enabled: false` treats a request as one made while nobody is available, and keeps a handoff form sent meanwhile as a message. Open chats go on. `message` replaces `handoff.unavailable.message`, for a bot that sets `handoff.unavailable`.
+  - Every stored value is checked as the code's options are. One that no longer passes is ignored for the code's value, and `onError` hears the bot and the field. When the store can't be read, the last values read stay, or the code's before any. A chat never fails because of a setting.
+  - A save checks the role, the bot's scope and `fields` on the server, and refuses to save over a change made since the read. `onAction` hears `{ action: 'settings', subject, bot, fields, at }`, with the fields' names and never their values. `ChatConsoleAction` is a union for this.
+  - `askdare doctor` names the fields the console overrides for each bot, and warns about a stored value that no longer passes.
+  - `AdminStore` has an optional `liveSettings` member with `get(bots)` and `put(bot, value, expectedVersion)`. New types: `AdminLiveSettings`, `AdminLiveSettingsRecord`, `AdminLiveSettingsChange` and `AdminLiveSettingsPut`, and from `@boldare/askdare/next`, `ChatHandlerAdminConsoleLiveSettingsOptions` and `ChatConsoleLiveSetting`. `memoryAdminStore()`, `postgresAdminStore()` and `upstashAdminStore()` implement it, and `adminStoreContract` checks it for a store that has it. `settings` with a store without it stops the route from loading.
+  
+  **Postgres:** the admin part gets migration 7, which adds the table `askdare_admin_live_settings` and changes no existing table. **Run `npx askdare-postgres migrate` (or `migrate()`) before deploying.** Until then the settings can't be read or saved, so the code's values apply, and `askdare doctor` reports the schema as behind.
+  
+  **Upstash:** no migration. The settings live in one hash under `<prefix>admin:`, keyed by bot, with no expiry.
+- d195059: A person from the team can join a visitor's conversation from the admin console without a request (ADR-0055, decision 8). Off by default.
+  
+  - `handoff.live.join` in `defineBot` turns it on. It takes `true` or `{ checkSeconds, notice }`. It needs `admin.console.live`, and the route refuses to load when the bot's `handoff.live.answerIn` is `'channel'`. New type `LiveJoin`.
+  - A review in the console of a conversation active in the last 10 minutes then has Join chat, for a user who may answer that bot. The first message joins, and the bot is silent until the chat ends, as after a request. While the bot is answering, the message goes out right after the answer. A chat that ended or was missed can be joined again. `onAction` hears `join` and `reply`, never the text. A join counts no handoff.
+  - The visitor's chat looks for a person every `checkSeconds` (15 by default, 5 to 60, or `false` for never) while the page is visible, for 10 minutes after the last message. It shows the joined line and the reply, as after a request. `ChatConfig` gains `liveJoin`.
+  - `notice` (on by default) adds "People from our team can read this chat and join it." to the AI notice. It is the new text `handoff.joinNotice`, in seven languages. `askdare doctor` warns when it is off, or when `widget.disclosure` is `false`.
+  - A visitor's read of `POST /live` costs one store read fewer.
+- 2e9c49c: The whole conversation when a live chat starts. With `handoff.live.wholeConversation`, the person who joins can read the conversation from its first message. The request keeps the newest messages, and the earlier ones follow in its thread, oldest first.
+  
+  ```ts
+  defineBot({
+    // …
+    handoff: {
+      content: 'transcript',
+      live: { wholeConversation: true }, // or { maxMessages: 200, maxCharacters: 100_000 }
+    },
+  });
+  ```
+  
+  - Off by default. It needs `handoff.content: 'transcript'`. With another content level the bot is refused at startup.
+  - `maxMessages` is 1 to 1,000, default 200. `maxCharacters` is 4,000 to 400,000, default 100,000. They count back from the newest message the request carries, the request's own included. Older messages are left out, and the thread says how many.
+  - The posting runs after the chat opens and never delays it. It stops when the chat ends, when the conversation is deleted, or after 150 seconds. Keep the route's `maxDuration` at least the bot's `turnTimeoutMs` plus 160 seconds. If the posts stop on an error or at the deadline, the thread says that earlier messages are missing, and `onError` hears the error's name only.
+  - `LiveChannel` gains an optional `earlier(target, conversation, signal)`, with the new types `LiveEarlierConversation` and `LiveEarlierMessage` from `@boldare/askdare/next`, and `LiveWholeConversation` from `@boldare/askdare`. A bot with the setting and a live channel without the method is refused at startup. `memoryLiveChannel()` records the call.
+  - `slackLiveChannel()` posts the earlier messages in the request's thread, in posts of at most 4,000 characters, about one a second. Each post starts with a line of its own, and every message is escaped and quoted under Visitor, Bot or Team.
+  - More personal data goes to Slack and stays there under your workspace's retention. Deleting the conversation in askdare doesn't delete it from Slack.
+  
+  Bots without it behave as before.
+- e87a8fa: Conversations can move from OpenAI's Conversations API into your own store and keep their visitors (ADR-0051).
+  
+  - `importOnReturn({ from, to, index })` from `@boldare/askdare/next` wraps your store. A returning visitor's conversation is copied from OpenAI the first time it is read, under its `conv_…` ID, so resume and rating handles issued before the move keep working. A visitor's delete, or a sweep through the handler, deletes the conversation at both places, also while a copy of it is being made. When OpenAI can't be reached, a delete fails and can be repeated, a sweep leaves the original and logs its ID, and a copy made during a delete can stay until a sweep.
+  - `npx @boldare/askdare migrate conversations` copies conversations in bulk, from the admin store (`--from-admin-store`) or a list of IDs (`--ids`). Running it again resumes. It reads `ASKDARE_SOURCE_OPENAI_API_KEY` with `ASKDARE_SOURCE_OPENAI_BASE_URL`, else `OPENAI_API_KEY` with `OPENAI_BASE_URL`.
+  - `--delete-source` deletes the original conversations at OpenAI once each copy is complete. An original whose copy changed in the last 5 minutes waits for a later run, unless this run made the copy. OpenAI keeps their messages: anyone with a key of that project and a message's ID can still read them. askdare can't erase them.
+  - `ConversationStore` gets an optional `import(conversation)`, with the type `ImportedConversation`. The contract suite tests it when a store has it.
+  - `openaiConversations({ apiKey, baseURL })` reads conversations from another OpenAI project or address. With both, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID` and `OPENAI_CUSTOM_HEADERS` stay with your own project.
+  - `@boldare/askdare-postgres`: `postgresConversations()` implements `import` and lists imported conversations with `imported()`. Run `npx askdare-postgres migrate`: version 3 of the `conversations` schema adds a nullable `source_id` column and rewrites no rows. Until then the store works as before, and `doctor` reports the schema as behind.
+  
+  Reasoning and files don't move, and sources lose their links without `index`. Conversations nobody has the ID of stay at OpenAI. See Own your data.
+- b924284: An experimental port for model adapters. A package can run bots on a model provider of its own. It implements `ModelAdapter`, one model call that streams events, and passes it to `modelProvider()` from `@boldare/askdare`. The handle goes to `provider` in `createChatHandler`, for all bots or from a provider function.
+  
+  ```ts
+  import { modelProvider } from '@boldare/askdare';
+  import { createChatHandler } from '@boldare/askdare/next';
+  
+  export const { GET, POST, DELETE } = createChatHandler({
+    bots,
+    conversations: postgresConversations(),
+    provider: modelProvider(myAdapter),
+  });
+  ```
+  
+  - **askdare keeps the turn.** Budgets, tool argument checks, approvals, handoff, forms, reply options, guardrails, citations, the order of stored items and the protocol stay in core. The adapter turns one call into its provider's request, and the answer into events and items to store.
+  - **What an adapter returns is checked.** Only text that was streamed is stored. Function calls run only when the answer stopped for them. Native items are kept only for the adapter's own provider. An empty answer is an error, and so is a call ID the conversation already has. Usage without tokens counts as unknown. Failures go through the adapter's `classify`, and their messages are never logged.
+  - **Refused at startup**, as on OpenRouter: no conversation store of your own, `knowledge.vectorStoreId`, `webSearch`, `moderation` and `voice` unless `services` names OpenAI for them, `limits.compactAt`, `eval.serviceTier`, attachments without `files` or on an adapter that reads no files, and model settings the adapter doesn't list. With a provider function, such a bot answers `bot_unavailable` when it first gets the adapter, except for the conversation store and `files`, which a provider function needs at startup anyway.
+  - **`modelAdapterContract`** from `@boldare/askdare/testing` runs an adapter through text, parallel calls, replay, every stop reason, a stream that breaks off, an abort and usage. The adapter's own fake API plays each scenario.
+  - `ModelProvider` is now also exported from `@boldare/askdare`, and stays in `@boldare/askdare/next`.
+  - **Experimental until 1.0.** A minor release may change the port, with a changeset.
+  
+  Bots on OpenAI and OpenRouter send and behave exactly as before.
+- 14e8bce: A `native` item in a conversation can list the items it repeats: `covers`, their IDs. A model provider whose own format holds more than askdare's neutral items stores its content this way, appended together with them, and reads it back in their place. Every other provider reads the neutral items, so a bot that changes provider keeps what was said and done. `conversationStoreContract` now checks that an item store keeps `covers` and the IDs it names. A store that keeps each item as written, as the docs ask, passes without a change.
+  
+  On a provider that keeps refusing a conversation while a declined answer stays in it, a declined answer now runs none of its tool calls, the turn ends with `content_filter`, and a fixed note, `[askdare:declined]`, keeps the turn out of every later request. History still shows the visitor's message. `@boldare/askdare-anthropic` works this way. Bots on OpenAI and OpenRouter send exactly what they sent before.
+- 115c91d: A provider and a key per bot. `provider` in `createChatHandler` also takes a function that picks one for each bot, and `openai()` gives OpenAI with a key of its own.
+  
+  ```ts
+  import { createChatHandler, openai } from '@boldare/askdare/next';
+  
+  const docs = openai(); // OPENAI_API_KEY
+  
+  export const { GET, POST, DELETE } = createChatHandler({
+    bots,
+    conversations: postgresConversations(),
+    provider: async ({ botId }) => (botId === 'docs' ? docs : providerFor(botId)),
+  });
+  ```
+  
+  - **The function** gets the bot's ID and nothing else. It runs for each operation that needs a model, so a rotated key works at once. Return the same provider while the key is the same. A new one means a new client.
+  - **No silent default.** A function that returns nothing, throws, returns something that isn't a provider or takes longer than 10 seconds answers `bot_unavailable`. The log names the bot, never the error, which could hold a key.
+  - **Checks per bot.** Each bot is checked when it first gets a provider, once per bot and provider. A bot that uses what its provider lacks answers `bot_unavailable`. `askdare doctor` resolves every bot and checks each with its own provider and key.
+  - **With a function**, `conversations` must be a store that keeps items (`openaiConversations()` is refused), bots with attachments need `files`, and `openaiApiKey` can't be set.
+  - **`openai({ apiKey, baseURL })`** keeps vector stores, moderation, voice and web search, on that key. It needs a store that keeps items, and `files` for attachments. With `apiKey`, it takes no organization, project, base URL or custom headers from the environment. It never follows a redirect.
+  - **A given key never falls back.** `openai({ apiKey })` or `openRouter({ apiKey })` with an empty or undefined key answers `bot_unavailable` instead of using `OPENAI_API_KEY` or `OPENROUTER_API_KEY`.
+  
+  **Upgrading:** `openRouter({ apiKey })` used `OPENROUTER_API_KEY` when the key you gave was `undefined`. It no longer does, so the bot answers `bot_unavailable`. Leave `apiKey` out to use the variable. Nothing else changes without the new options.
+- 54ffc92: Budgets reserve what a model call can really write. Before each call, askdare holds an estimate against `dailyTokens`, `dailyTokensPerIp` and `globalDailyTokens`. Its output part is now the bot's `limits.maxOutputTokens` when the bot sets it, and otherwise the default of the bot's provider. Step `limits.maxSteps`, always a turn's last, still holds `limits.maxOutputTokens`, 1,024 unless the bot sets it.
+  
+  - **On Claude** through `@boldare/askdare-anthropic`, a bot without a limit of its own now holds 4,096 output tokens for each call before step `limits.maxSteps`, as much as the call may write. It held 1,024 before, so parallel turns could pass a daily budget further than on OpenAI.
+  - **With a provider function**, each bot holds its own provider's default.
+  - **With `fallback`**, the fallback's call holds what the fallback's model can write. When that is more than the bot's own model writes, the call already held for the next step is raised by the difference.
+  - **Model adapters:** `ModelCapabilities` has a new required field, `defaultMaxOutputTokens`. It is what the adapter sends when `ModelCall.maxOutputTokens` is undefined, from 16 to 128,000 tokens. Add it to your adapter. `modelProvider()` checks it once and throws a `TypeError` without it.
+  
+  Settling on real usage is unchanged. Bots on OpenAI and OpenRouter reserve exactly what they did.
+- b600f45: Voice and moderation from a provider you name. `services` in `createChatHandler` says who transcribes dictations and who moderates messages, so a bot on another provider, such as OpenRouter, can keep `voice` and `moderation`.
+  
+  ```ts
+  import { createChatHandler, openai, openRouter } from '@boldare/askdare/next';
+  
+  const speech = openai({ apiKey: process.env.SPEECH_OPENAI_KEY });
+  
+  export const { GET, POST, DELETE } = createChatHandler({
+    bots,
+    conversations: postgresConversations(),
+    provider: openRouter({ models }),
+    services: { transcription: speech, moderation: speech },
+  });
+  ```
+  
+  - **Never implied.** An `OPENAI_API_KEY` in the environment isn't enough. A bot whose provider has no transcription or moderation is still refused, and the message now names `services.transcription` or `services.moderation`.
+  - **For every bot that uses it.** A named service transcribes or moderates for each bot with `voice` or `moderation`, bots on OpenAI included.
+  - **`openai()` or a function.** A function gets `{ botId }` and returns `openai()`, with the rules of a provider function. It runs for each operation. When it returns nothing, throws, returns something else or takes longer than 10 seconds, the bot answers `bot_unavailable`, and the log names the bot and the option, never the error. Other providers, such as `openRouter()`, are refused.
+  - **`askdare doctor`** checks each service's key and model for every bot that uses it, and says where the bot's recordings and messages go.
+  - New type: `ChatHandlerServicesOptions`, from `@boldare/askdare/next`.
+  
+  Nothing changes without `services`.
+
+### Patch Changes
+
+- 6abca99: **Strangers can no longer use up your team's sign-ins to the admin console.** Every sign-in request counted toward 20 an hour for the whole app, so an outsider could use them up and keep colleagues out, and with live chat in the console, visitors without an answer. Only wrong credentials count now, and a right one still gets in after them. The limit of 5 a minute per IP address stays, and is shared where the app can't read the client IP, so check `trustProxy` for your host.
+  
+  Also fixed:
+  
+  - A visitor's delete that runs while `importOnReturn()` or `migrate conversations` copies the conversation holds when your store fails for a moment: deleting the copy is tried again, and a copy that stays is named in the log.
+  - The words shown while nobody is available (`handoff.unavailable`) count toward the conversation's size, as the model reads them.
+  - The console says "Someone from the team" for a live chat answered by someone without a name, not "Nobody yet".
+  - The console's Doctor view and content filter message no longer name OpenAI for a bot on another provider, and the list beside an open conversation keeps its "Review" button in view.
+  - `askdare doctor` accepts a route that exports the handlers of another module, such as `lib/chat.ts`, and takes `ANTHROPIC_API_KEY` in place of `OPENAI_API_KEY` with a warning, as it does `OPENROUTER_API_KEY`.
+- 6d69c26: [Model providers](https://github.com/boldare/askdare/blob/main/docs/providers.md) has two new sections. [What each provider keeps](https://github.com/boldare/askdare/blob/main/docs/providers.md#what-each-provider-keeps) compares OpenAI, OpenRouter, Anthropic and an adapter of your own: where conversations live, what the provider keeps of a request, and whether it has an EU option. [Claude from Anthropic](https://github.com/boldare/askdare/blob/main/docs/providers.md#claude-from-anthropic) covers `anthropic()` from `@boldare/askdare-anthropic`: setup, options, what is refused, what Anthropic keeps, costs and errors, and what hasn't run live yet. [Privacy](https://github.com/boldare/askdare/blob/main/docs/privacy.md#with-anthropic) and [Compliance](https://github.com/boldare/askdare/blob/main/docs/compliance.md) name Anthropic as a processor, with its retention per model, `metadata.user_id` and no EU region. The [threat model](https://github.com/boldare/askdare/blob/main/THREAT_MODEL.md) adds T58, on keys of several accounts in one process, a provider function and a second company through `services` or `fallback`, and T51 now describes `fallback`. `llms.txt` and the askdare skill know `provider`, `services`, `fallback`, `openai()`, `openRouter()`, `modelProvider` and `anthropic()`.
+- 69203ec: The guides explain live chat answered in the admin console (`admin.console.live`).
+  
+  - `docs/handoff.md` has a section "In the admin console": a setup in ten minutes, one table of the console's options with their defaults and ranges, where each bot's chats open with `answerIn`, how the team hears of a chat, when a person is offered, replying, failures, startup refusals and warnings, and joining a chat nobody asked for. It also has a table of `handoff.live`'s options, the report's `live`, and the live channel's optional `post`.
+  - `docs/admin.md` has the Live view, a colleague's `name` in the sign-in token, sessions renewed up to `sessionHours`, a reviewer's replies, the list of live chats in the admin store, and each rule a store of your own follows, as a list.
+  - `docs/costs.md` counts the console's polls and store reads per store. `docs/privacy.md` covers the list of live chats and colleagues' names. `THREAT_MODEL.md` has T60, and `llms.txt` and the agent skill mention `admin.console.live`.
+  - The Upstash README names the keys of the list of live chats.
+- bf83ccf: Markdown renders with `marked` 18.4.4 (from 18.4.2). A long list item with many lines no longer takes seconds to parse, and some tables, emphasis, autolinks, task lists and code blocks in lists that parsed wrong are fixed. The React entry, the chat app and the admin console's Markdown grow by about 2.4 KB gzipped.
+- b8649a3: In a live chat, the name of the person who writes is level with their face, and their message starts below both. Times under messages and the separators between days are smaller. The times on the lines of a live chat ("Anna joined the chat.") are no longer faded, so they keep the theme's contrast.
+- 4327897: A new guide, [Keeping chat data in the EU](https://github.com/boldare/askdare/blob/main/docs/recipe-eu.md), for sites that must keep chat data in the EU: the setup, what each part and model route covers, what was tested and when, and what still leaves the region. The docs of `openRouter()`'s `baseURL` now say that its EU address sends requests to providers in Europe, the UK and Switzerland included. [Regional OpenAI endpoints](https://github.com/boldare/askdare/blob/main/docs/deployment.md#regional-openai-endpoints) follows OpenAI's page as read on 2026-12-26: files and vector stores are stored in Europe but not processed there.
+- 71eb8de: The turn loop moves out of the OpenAI module into provider-neutral code. Nothing changes for apps.
+- 984fb01: A function name the model made up no longer reaches the chat or your reports. `tool.status` and `onUsage` show `unknown` in its place, since such a name is the model's own text and no output check has read it. The model is still told which function doesn't exist.
+
 ## 0.9.2
 
 ### Patch Changes

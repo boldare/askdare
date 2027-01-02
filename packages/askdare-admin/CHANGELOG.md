@@ -1,5 +1,84 @@
 # @boldare/askdare-admin
 
+## 0.4.0
+
+### Minor Changes
+
+- 1b523db: `AdminModelPrice` has an optional `cacheWrite`: your price per million input tokens written to the prompt cache. Some models charge more for those than for other input. The dashboard's costs use it (by day, by bot and model, by prompt version and per conversation), and the "By bot and model" table shows the cache writes beside the cached input.
+  
+  Without `cacheWrite`, cache writes cost as much as other input, as before. A cost the model provider reports, such as OpenRouter's, still comes before your prices.
+  
+  ```ts
+  adminDashboard({
+    prices: { 'your-model-id': { input: 1, cachedInput: 0.1, cacheWrite: 1.25, output: 5 } },
+  });
+  ```
+- 6c60ba8: `createChatHandler` takes `fallback`, a function that names another model for a bot. When the bot's own model fails for a while, that model answers the rest of the turn (ADR-0047, decision 10). It is off unless set.
+  
+  ```ts
+  const backup = openai({ apiKey: process.env.BACKUP_OPENAI_API_KEY });
+  
+  export const { GET, POST, DELETE } = createChatHandler({
+    bots,
+    conversations: postgresConversations(),
+    fallback: ({ botId }) => (botId === 'support' ? { provider: backup, model: 'your-backup-model' } : undefined),
+  });
+  ```
+  
+  - **When.** The turn's first model call failed after the usual retries, and the bot's provider calls the failure temporary, such as a rate limit, a server error, an overload, a timeout or a lost connection. Nothing had reached the visitor and no tool had run. Never after a refusal, a blocked message, a spend limit or another setup error. Never in a turn that answers an approval card, in a compacted conversation, or for `askdare eval`. The console's playground falls back like the chat.
+  - **For how long.** The rest of that turn. The next turn tries the bot's own model first.
+  - **What it takes.** `{ provider, model }`: any provider that `provider` takes, and a model as `defineBot` takes it. The bot's own model settings don't carry over. The function gets `{ botId }` only, and returns `undefined` for a bot without a fallback.
+  - **What it needs.** A conversation store that keeps items, and `files` for bots with attachments. `createChatHandler` throws otherwise.
+  - **Checks.** The bot is checked on the fallback's provider, with the fallback's model, when it first gets it. `askdare doctor` checks it too, after a line that says where the conversation goes.
+  - **When the fallback can't be had.** When the function fails or the bot fails its checks, the turn ends with the bot's own error. `onError` also gets `bot_unavailable` in askdare's words, never the function's error. When the fallback's own call fails, the turn ends with that error.
+  - **Reports.** `onUsage` gets the model that answered, and `fallbackFrom: { model, provider }` names the bot's own. `onError` still gets the bot's own failure. The fallback's call reserves its own budget. A turn that moved has no `costUsd`, since the bot's failed call may have been billed.
+  - **Privacy.** The conversation goes to the fallback's provider, which is a second company when it isn't the bot's own. The earlier reasoning stays behind, and the prompt cache starts empty.
+  
+  Admin store: `AdminTurnRecord` has `fallback?: true`, and `AdminDayRow` has `fallbackTurns?: number`, the turns that moved to a fallback model, on that model's row. A row without it reads as 0. `memoryAdminStore()`, `postgresAdminStore()` and `upstashAdminStore()` count them. **A store of your own must count them too, or it fails `adminStoreContract`:** add each turn with `fallback` to `fallbackTurns` in the row of the model that answered. The dashboard of `@boldare/askdare-admin` shows them with the turns.
+  
+  **Postgres:** admin migration 6 adds `fallback_turns` to the daily turn table, with a default of 0. Run `npx askdare-postgres migrate` before you deploy. Until then this version can't write turns to the admin store or read the dashboard's days, though the chat goes on.
+  
+  **Upstash:** no migration.
+  
+  Bots without `fallback` behave as before.
+
+### Patch Changes
+
+- Updated dependencies [6fd5c0e]
+- Updated dependencies [4772544]
+- Updated dependencies [7b7207f]
+- Updated dependencies [020cdc3]
+- Updated dependencies [8fc1138]
+- Updated dependencies [480e07e]
+- Updated dependencies [3d5ec90]
+- Updated dependencies [5d81d63]
+- Updated dependencies [9a8c2a5]
+- Updated dependencies [269ee4f]
+- Updated dependencies [6abca99]
+- Updated dependencies [6d69c26]
+- Updated dependencies [69203ec]
+- Updated dependencies [9ca1f1d]
+- Updated dependencies [6c60ba8]
+- Updated dependencies [9fb7455]
+- Updated dependencies [a94c799]
+- Updated dependencies [d8f32c1]
+- Updated dependencies [33ba7e3]
+- Updated dependencies [4d63448]
+- Updated dependencies [d195059]
+- Updated dependencies [2e9c49c]
+- Updated dependencies [bf83ccf]
+- Updated dependencies [e87a8fa]
+- Updated dependencies [b924284]
+- Updated dependencies [14e8bce]
+- Updated dependencies [b8649a3]
+- Updated dependencies [115c91d]
+- Updated dependencies [4327897]
+- Updated dependencies [54ffc92]
+- Updated dependencies [b600f45]
+- Updated dependencies [71eb8de]
+- Updated dependencies [984fb01]
+  - @boldare/askdare@0.10.0
+
 ## 0.3.0
 
 ### Minor Changes
