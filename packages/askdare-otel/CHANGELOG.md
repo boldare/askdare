@@ -1,5 +1,48 @@
 # @boldare/askdare-otel
 
+## 0.4.0
+
+### Minor Changes
+
+- 8aa29ad: Needs `@boldare/askdare` 0.10: update the core and this add-on together. It is a minor version, not a patch, so an app that stays on 0.9 doesn't get it from its `^` range.
+
+### Patch Changes
+
+- Updated dependencies [6fd5c0e]
+- Updated dependencies [4772544]
+- Updated dependencies [7b7207f]
+- Updated dependencies [020cdc3]
+- Updated dependencies [8fc1138]
+- Updated dependencies [480e07e]
+- Updated dependencies [3d5ec90]
+- Updated dependencies [5d81d63]
+- Updated dependencies [9a8c2a5]
+- Updated dependencies [269ee4f]
+- Updated dependencies [6abca99]
+- Updated dependencies [6d69c26]
+- Updated dependencies [69203ec]
+- Updated dependencies [9ca1f1d]
+- Updated dependencies [6c60ba8]
+- Updated dependencies [9fb7455]
+- Updated dependencies [a94c799]
+- Updated dependencies [d8f32c1]
+- Updated dependencies [33ba7e3]
+- Updated dependencies [4d63448]
+- Updated dependencies [d195059]
+- Updated dependencies [2e9c49c]
+- Updated dependencies [bf83ccf]
+- Updated dependencies [e87a8fa]
+- Updated dependencies [b924284]
+- Updated dependencies [14e8bce]
+- Updated dependencies [b8649a3]
+- Updated dependencies [115c91d]
+- Updated dependencies [4327897]
+- Updated dependencies [54ffc92]
+- Updated dependencies [b600f45]
+- Updated dependencies [71eb8de]
+- Updated dependencies [984fb01]
+  - @boldare/askdare@0.10.0
+
 ## 0.3.0
 
 ### Minor Changes
