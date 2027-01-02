@@ -400,6 +400,7 @@ export const handoffResponseSchema: z.ZodType<HandoffResponse> = z
       .object({ name: formName, handle: formHandle, purpose: z.enum(['handoff', 'message']) })
       .optional(),
     ...handoffWords,
+    resumeToken: z.string().min(1).max(4096).optional(),
   })
   .refine((answer) => answer.form === undefined || answer.state === 'requested', {
     message: 'a form only with the state requested',
@@ -419,6 +420,7 @@ export const formRequestSchema: z.ZodType<FormRequest> = z.object({
 export const formResponseSchema: z.ZodType<FormResponse> = z.object({
   state: z.literal('sent'),
   handoff: handoffState.exclude(['requested']).optional(),
+  resumeToken: z.string().min(1).max(4096).optional(),
 });
 
 /** `fields` of a refused `POST /forms`: one error key per refused field, never a value. */

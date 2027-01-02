@@ -26,6 +26,11 @@ export interface DoctorReport {
     readonly marking?: boolean | undefined;
     /** False when the bot isn't told to say it is an AI (`transparency.selfDisclosure: false`). */
     readonly selfDisclosure?: boolean | undefined;
+    /**
+     * For a bot with `consent` (ADR-0050): false when acceptances aren't recorded
+     * (`consent.record: false`). Absent for other bots.
+     */
+    readonly consentRecord?: boolean | undefined;
     /** For a bot with `embedPath`: what its page must allow, for the CLI to check (ADR-0018). */
     readonly embed?: BotEmbed | undefined;
   }[];
@@ -57,6 +62,7 @@ export const doctorReportSchema: z.ZodType<DoctorReport> = z.object({
         disclosure: z.boolean().optional(),
         marking: z.boolean().optional(),
         selfDisclosure: z.boolean().optional(),
+        consentRecord: z.boolean().optional(),
         embed: z
           .object({
             path: z.string().refine(isEmbedPath),

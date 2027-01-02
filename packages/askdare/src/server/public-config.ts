@@ -4,6 +4,7 @@ import { publicForm } from '../forms/public';
 import { textsFor } from '../i18n/texts';
 import { PROTOCOL_VERSION } from '../protocol/version';
 import type { ResolvedTheme } from '../theme/theme';
+import { consentText, consentTextHash } from './consent-text';
 
 export interface PublicView {
   /** The language this visitor sees; default: the bot's, or English for `auto`. */
@@ -38,9 +39,13 @@ export function publicConfig(bot: Bot, basePath: string, view: PublicView = {}):
   const own = textsFor(locale, widgetTexts(bot.widget, locale));
   // Visitors learn before they write that the team can read the chat and join it (ADR-0054,
   // decision 1). The server adds it, so it costs the bundles nothing.
-  const texts = join?.notice
+  const noticed = join?.notice
     ? { ...own, 'disclosure.text': `${own['disclosure.text']} ${own['handoff.joinNotice']}` }
     : own;
+  // The words the consent text's hash covers, filled in here, so what is shown is what is hashed
+  // (ADR-0050, decision 3).
+  const consent = bot.consent;
+  const texts = consent ? { ...noticed, 'consent.text': consentText(bot, locale).text } : noticed;
   return {
     protocolVersion: PROTOCOL_VERSION,
     basePath,
@@ -95,6 +100,16 @@ export function publicConfig(bot: Bot, basePath: string, view: PublicView = {}):
         }
       : {}),
     ...(bot.voice ? { voice: { maxSeconds: bot.voice.maxSeconds } } : {}),
+    // The link too, since `disclosure: false` leaves none in the configuration.
+    ...(consent
+      ? {
+          consent: {
+            when: consent.when,
+            text: consentTextHash(bot, locale),
+            ...(consent.privacyUrl === undefined ? {} : { privacyUrl: consent.privacyUrl }),
+          },
+        }
+      : {}),
     // The site key alone, whatever else a custom verifier carries.
     ...(bot.security.humanVerifier
       ? {

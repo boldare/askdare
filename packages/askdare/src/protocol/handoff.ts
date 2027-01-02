@@ -72,6 +72,11 @@ export interface HandoffResponse {
   readonly message?: string | undefined;
   /** Where else the visitor can go while nobody is available (ADR-0056). */
   readonly link?: { readonly url: string; readonly label: string } | undefined;
+  /**
+   * A fresh resume token, when the request stored the note of the visitor's consent first
+   * (ADR-0050). The chat keeps it as it keeps a stream's.
+   */
+  readonly resumeToken?: string | undefined;
 }
 
 /*

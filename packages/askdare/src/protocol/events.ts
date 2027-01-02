@@ -6,6 +6,8 @@ import type { HandoffState } from './handoff';
  * `live_chat` (409): the live chat's state doesn't allow the request (ADR-0044). On
  * `POST /messages`, a person is asked or writing, so the bot doesn't answer and the message goes
  * through `POST /live`; on `POST /live` with `text`, the live chat has ended.
+ * `consent_required` (403): the bot asks for consent before the chat, and the session carries no
+ * acceptance the server takes (ADR-0050). The visitor agrees through `POST /session` first.
  */
 export const ERROR_CODES = [
   'invalid_input',
@@ -20,6 +22,7 @@ export const ERROR_CODES = [
   'upstream_error',
   'internal_error',
   'live_chat',
+  'consent_required',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

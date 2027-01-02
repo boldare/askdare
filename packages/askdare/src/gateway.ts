@@ -151,6 +151,12 @@ export interface TurnRequest {
   readonly promptVersion?: string | undefined;
   /** What the host page says about itself (askdare('configure')); untrusted. */
   readonly pageContext?: string | undefined;
+  /**
+   * The note of the visitor's acceptance (ADR-0050, decision 4), stored right before their
+   * message: in an item store's opening, after the outputs of calls still waiting for approval, and
+   * as the first input item of a provider store's first request. Never sent with `approval`.
+   */
+  readonly consentNote?: StoredItem | undefined;
   /** Server-generated visitor ID, handed to tools as verified context. */
   readonly visitorId: string;
   /** Stable end-user pseudonym for abuse attribution: an HMAC of the visitor's or user's ID. */

@@ -1,4 +1,5 @@
 import type { VisitorIdentity } from '../security/identity';
+import type { ChatConsentRecord } from '../server/consent-record';
 
 /**
  * One sent form, as `onLead` receives it (ADR-0031). `values` are what the visitor typed, validated
@@ -43,4 +44,9 @@ export interface ChatLeadReport {
          */
         readonly missedId?: string | undefined;
       };
+  /**
+   * The visitor's acceptance that covers this form, for a bot with `consent` and `record`
+   * (ADR-0050). Absent otherwise.
+   */
+  readonly consent?: ChatConsentRecord | undefined;
 }

@@ -27,6 +27,7 @@ import {
   unwrapToolOutput,
 } from '../tools/outputs';
 import { formShown, SHOW_FORM, showFormName } from '../tools/show-form';
+import { isConsentNote } from './consent-notes';
 import { storedGuardNote } from './guard-notes';
 import {
   type HandoffNote,
@@ -129,6 +130,18 @@ const startsStoredTurn = (item: StoredItem): boolean =>
 /** The note before a visitor's message to a person, which marks that message (ADR-0044). */
 export const leadsToPerson = (item: StoredItem): boolean =>
   storedLiveNote(item)?.kind === 'visitor';
+
+/**
+ * What `pageOfTurns` keeps with the turn after it, as a request asks: the note before a visitor's
+ * message to a person (`toPerson`), and a consent note (`consentNotes`). Undefined for neither.
+ */
+export function turnLeads(
+  request: Pick<HistoryRequest, 'toPerson' | 'consentNotes'>,
+): ((item: StoredItem) => boolean) | undefined {
+  const { toPerson = false, consentNotes = false } = request;
+  if (!toPerson && !consentNotes) return undefined;
+  return (item) => (toPerson && leadsToPerson(item)) || (consentNotes && isConsentNote(item));
+}
 
 type StoredMessage = Extract<StoredItem, { type: 'message' }>;
 
@@ -862,13 +875,16 @@ export function historyPageFromItems(
  * apart.
  */
 export function itemHistory(store: ConversationStore): HistoryReader {
-  return async (conversationId, { signal, before, replies, toPerson, ...request }) => {
+  return async (
+    conversationId,
+    { signal, before, replies, toPerson, consentNotes, ...request },
+  ) => {
     try {
       const { items, next } = await pageOfTurns(
         (cursor, limit) => store.page(conversationId, { before: cursor, limit, signal }),
         startsStoredTurn,
         before,
-        toPerson ? leadsToPerson : undefined,
+        turnLeads({ toPerson, consentNotes }),
       );
       // Options belong to the latest answer, which only the latest page has.
       const page = historyPageFromItems(items, {

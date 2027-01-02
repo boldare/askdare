@@ -145,6 +145,11 @@ export interface FormResponse {
   readonly state: 'sent';
   /** For a handoff's form: the handoff's final state (ADR-0030). */
   readonly handoff?: HandoffState | undefined;
+  /**
+   * A fresh resume token, when the request stored the note of the visitor's consent first
+   * (ADR-0050). The chat keeps it as it keeps a stream's.
+   */
+  readonly resumeToken?: string | undefined;
 }
 
 /**

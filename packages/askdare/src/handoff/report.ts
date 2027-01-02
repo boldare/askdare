@@ -1,4 +1,5 @@
 import type { VisitorIdentity } from '../security/identity';
+import type { ChatConsentRecord } from '../server/consent-record';
 
 /** The reasons the `handoff` tool's schema allows (ADR-0030); a visitor's button is `visitor_asked`. */
 export const HANDOFF_REASONS: readonly ChatHandoffReport['reason'][] = [
@@ -77,6 +78,11 @@ export interface ChatHandoffReport {
    * chat's request. The message's own `id` differs.
    */
   readonly missedId?: string | undefined;
+  /**
+   * The visitor's acceptance that covers this request, for a bot with `consent` and `record`
+   * (ADR-0050). Absent otherwise.
+   */
+  readonly consent?: ChatConsentRecord | undefined;
 }
 
 /** One finding of a handoff transport's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */

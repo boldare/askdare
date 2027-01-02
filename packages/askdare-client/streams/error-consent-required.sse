@@ -1,0 +1,6 @@
+: ok
+
+id: 1
+event: error
+data: {"type":"error","code":"consent_required","message":"This chat needs your consent first.","key":"error.consent_required"}
+

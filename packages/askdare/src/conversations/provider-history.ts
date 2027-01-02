@@ -88,6 +88,11 @@ export interface HistoryRequest {
    * May take one more read of the store, so only the console asks for it.
    */
   readonly toPerson?: boolean | undefined;
+  /**
+   * The bot asks for consent (ADR-0050): a consent note right before a turn's first message stays
+   * on that turn's page, so no page starts between the two. May take one more read of the store.
+   */
+  readonly consentNotes?: boolean | undefined;
 }
 
 /** Reads one page of a conversation's visible messages, oldest first. */

@@ -447,9 +447,16 @@ export class ChatClient {
         place.key,
       );
       const read = response.json().catch(() => undefined);
+      const body: unknown = await read;
+      const token = (body as { resumeToken?: unknown } | null | undefined)?.resumeToken;
+      // After storing the note of the visitor's consent, a form or a handoff hands out a fresh
+      // handle that says so (ADR-0050).
+      if (response.ok && (path === '/forms' || path === '/handoff') && typeof token === 'string') {
+        this.#keep(place.key, token);
+      }
       return {
         status: response.status,
-        body: await read,
+        body,
         ...(response.ok
           ? {}
           : { error: (await this.#errorFromResponse(response, false, read)).message }),
@@ -791,6 +798,16 @@ export class ChatClient {
       : this.#error('upstream_error', 'error.upstream_error');
   }
 
+  /**
+   * Keeps a resume token issued for whoever sent the request: ignored once someone else is signed
+   * in, who keeps the conversation the sign-in gave them (or none).
+   */
+  #keep(key: string, token: string): void {
+    if (key !== this.#resumeKey()) return;
+    this.#options.storage.set(key, token);
+    this.#shown = { key, token };
+  }
+
   async #readStream(
     body: ReadableStream<Uint8Array>,
     key: string,
@@ -830,12 +847,7 @@ export class ChatClient {
           if (event?.type !== raw.event) continue;
           if (event.type === 'conversation.created' || event.type === 'message.end') {
             const token = event.resumeToken;
-            // Issued for whoever sent the message: ignored once someone else is signed in, who
-            // keeps the conversation the sign-in gave them (or none).
-            if (token && key === this.#resumeKey()) {
-              this.#options.storage.set(key, token);
-              this.#shown = { key, token };
-            }
+            if (token) this.#keep(key, token);
           } else if (event.type === 'error' && event.code === 'not_found') {
             this.reset(); // the conversation is gone (e.g. deleted by retention): start a new one
           }

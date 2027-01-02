@@ -213,12 +213,13 @@ async function turn(
     }
     const replay =
       context.kind === 'items' ? await ItemTurn.start(request, context, answer, port) : undefined;
-    // With a provider store, each request sends only what is new since the last one.
+    // With a provider store, each request sends only what is new since the last one. An
+    // acceptance's note goes in right before the visitor's message (ADR-0050, decision 4).
     let input: readonly StoredItem[] = replay
       ? replay.items
       : request.approval
         ? storedOutputs(await answer())
-        : [visitorItem(request)];
+        : [...(request.consentNote ? [request.consentNote] : []), visitorItem(request)];
     // Read once, before the first model call, and kept for the whole turn (ADR-0056): with the
     // tool hidden, no step offers it, and every step's instructions say why. A check still running
     // leaves the tool offered, and a call takes the steps of a handoff as without `hide`.

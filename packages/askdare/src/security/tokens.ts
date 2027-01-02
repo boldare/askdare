@@ -1,6 +1,7 @@
 import { EncryptJWT, errors, jwtDecrypt } from 'jose';
 import { ADMIN_ROLES, type AdminRole } from '../admin/dashboard';
 import type { AttachmentKind } from '../attachments/files';
+import { CONSENT_VERSION } from '../bot/consent';
 import { VERSION_NAME } from '../bot/versions';
 import { AskdareError } from '../errors';
 import { isStoreFileId, OPENAI_FILE_ID } from '../files/attachments';
@@ -66,6 +67,8 @@ const CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export const ANSWER_ITEM_ID: RegExp = /^(?:msg|itm)_[A-Za-z0-9_-]{1,128}$/;
 /** How long after expiry an access token still identifies its visitor for a renewal. */
 const RENEWAL_GRACE_SECONDS = 60 * 60;
+/** A consent text's hash: the first 16 hex digits of a SHA-256 (ADR-0050, decision 4). */
+const TEXT_HASH = /^[0-9a-f]{16}$/;
 
 /** The `ver` claim of a grant that has a prompt version. */
 const versionClaim = (version: string | undefined): { ver?: string } =>
@@ -96,10 +99,30 @@ export interface IssuedToken {
   readonly expiresAt: number;
 }
 
+/** A visitor's acceptance of a bot's consent text (ADR-0050, decision 3). */
+export interface ConsentGrant {
+  /** The text's version: the site's own, or a built-in one. */
+  readonly version: string;
+  /** When the server took it, in Unix seconds. */
+  readonly at: number;
+  /** The language of the text the visitor was shown. */
+  readonly locale: string;
+  /** The first 16 hex digits of a SHA-256 of that text, lowercase. */
+  readonly text: string;
+}
+
+/** An access token's acceptance, bound to the signed-in user's key when there is one. */
+export type AccessConsent = ConsentGrant & { readonly identityKey?: string | undefined };
+
+/** A resume token's acceptance, and whether its note is stored in the conversation. */
+export type ResumeConsent = ConsentGrant & { readonly noted: boolean };
+
 export interface AccessGrant {
   readonly visitorId: string;
   /** The signed-in user, until the identity token's `exp` (ADR-0009). */
   readonly identity?: VerifiedIdentity | undefined;
+  /** The visitor's acceptance, for a bot with `consent`; absent when there is none (ADR-0050). */
+  readonly consent?: AccessConsent | undefined;
 }
 
 /** What a renewal learns from the previous access token. */
@@ -118,6 +141,11 @@ export interface ResumeGrant {
    * issued before 0.8, which read as the bot's own version.
    */
   readonly version?: string | undefined;
+  /**
+   * The visitor's acceptance, for a bot with `consent` (ADR-0050). Its identity binding is
+   * `identityKey`'s.
+   */
+  readonly consent?: ResumeConsent | undefined;
 }
 
 /** An answer a visitor may rate: its conversation and the provider's ID of the message. */
@@ -223,6 +251,8 @@ export interface TokenService {
     identity?: VerifiedIdentity | undefined,
     /** When the visitor passed the bot's human check, in Unix seconds; carried across renewals. */
     humanCheckedAt?: number | undefined,
+    /** The visitor's acceptance, for a bot with `consent` only (ADR-0050). */
+    consent?: AccessConsent | undefined,
   ): Promise<IssuedToken>;
   /** Throws `unauthorized` or `session_expired`. */
   verifyAccess(token: string, botId: string): Promise<AccessGrant>;
@@ -382,6 +412,51 @@ function identityOf(payload: Record<string, unknown>, now: number) {
   return { identity: idn as VisitorIdentity, expiresAt: ixp };
 }
 
+/** The `cns` claim's four shared fields, by their short names. */
+const consentClaim = (grant: ConsentGrant): Record<string, unknown> => ({
+  v: grant.version,
+  a: grant.at,
+  l: grant.locale,
+  t: grant.text,
+});
+
+/**
+ * The shared fields of a `cns` claim with exactly the keys in `keys`, checked strictly, and the
+ * claim itself; undefined when anything fails.
+ */
+function consentFields(
+  claim: unknown,
+  keys: readonly string[],
+): [ConsentGrant, Readonly<Record<string, unknown>>] | undefined {
+  if (typeof claim !== 'object' || claim === null || Array.isArray(claim)) return undefined;
+  const fields = claim as Readonly<Record<string, unknown>>;
+  if (Object.keys(fields).some((key) => !keys.includes(key))) return undefined;
+  const { v, a, l, t } = fields;
+  if (typeof v !== 'string' || !CONSENT_VERSION.test(v)) return undefined;
+  if (typeof a !== 'number' || !Number.isSafeInteger(a) || a <= 0) return undefined;
+  if (typeof l !== 'string' || !LOCALE_CLAIM.test(l)) return undefined;
+  if (typeof t !== 'string' || !TEXT_HASH.test(t)) return undefined;
+  return [{ version: v, at: a, locale: l, text: t }, fields];
+}
+
+/** An access token's acceptance: undefined without the claim, null for a malformed one. */
+function accessConsent(claim: unknown): AccessConsent | null | undefined {
+  if (claim === undefined) return undefined;
+  const read = consentFields(claim, ['v', 'a', 'l', 't', 'k']);
+  const key = read?.[1]['k'];
+  if (!read || (key !== undefined && typeof key !== 'string')) return null;
+  return key === undefined ? read[0] : { ...read[0], identityKey: key };
+}
+
+/** A resume token's acceptance: undefined without the claim, null for a malformed one. */
+function resumeConsent(claim: unknown): ResumeConsent | null | undefined {
+  if (claim === undefined) return undefined;
+  const read = consentFields(claim, ['v', 'a', 'l', 't', 'n']);
+  const noted = read?.[1]['n'];
+  if (!read || typeof noted !== 'boolean') return null;
+  return { ...read[0], noted };
+}
+
 export async function createTokenService(options: TokenServiceOptions): Promise<TokenService> {
   const current = await deriveKey(options.secret, 'CHAT_SECRET');
   const keys = new Map<string, Uint8Array>([[current.kid, current.key]]);
@@ -461,7 +536,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
     );
 
   return {
-    issueAccess: (botId, visitorId, identity, humanCheckedAt) =>
+    issueAccess: (botId, visitorId, identity, humanCheckedAt, consent) =>
       issue(
         ACCESS_TYP,
         botId,
@@ -472,16 +547,29 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           // An object, not a JSON string: escaping it twice would bloat the token.
           ...(identity ? { idn: { ...identity.identity }, ixp: identity.expiresAt } : {}),
           ...(humanCheckedAt === undefined ? {} : { hv: humanCheckedAt }),
+          ...(consent
+            ? {
+                cns: {
+                  ...consentClaim(consent),
+                  ...(consent.identityKey === undefined ? {} : { k: consent.identityKey }),
+                },
+              }
+            : {}),
         },
       ),
 
     async verifyAccess(token, botId) {
       try {
         const { payload } = await verify(token, ACCESS_TYP, botId);
-        if (typeof payload.sub !== 'string' || !VISITOR_ID.test(payload.sub)) {
+        const consent = accessConsent(payload['cns']);
+        if (typeof payload.sub !== 'string' || !VISITOR_ID.test(payload.sub) || consent === null) {
           throw new AskdareError('unauthorized');
         }
-        return { visitorId: payload.sub, identity: identityOf(payload, now()) };
+        return {
+          visitorId: payload.sub,
+          identity: identityOf(payload, now()),
+          ...(consent ? { consent } : {}),
+        };
       } catch (error) {
         if (error instanceof errors.JWTExpired) {
           throw new AskdareError('session_expired', { cause: error });
@@ -493,7 +581,8 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
     async verifyRenewal(token, botId) {
       try {
         const { payload } = await verify(token, ACCESS_TYP, botId, RENEWAL_GRACE_SECONDS);
-        if (typeof payload.sub !== 'string' || !VISITOR_ID.test(payload.sub)) {
+        const consent = accessConsent(payload['cns']);
+        if (typeof payload.sub !== 'string' || !VISITOR_ID.test(payload.sub) || consent === null) {
           throw new AskdareError('unauthorized');
         }
         const { hv } = payload;
@@ -501,6 +590,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           visitorId: payload.sub,
           identity: identityOf(payload, now()),
           ...(typeof hv === 'number' && Number.isFinite(hv) ? { humanCheckedAt: hv } : {}),
+          ...(consent ? { consent } : {}),
         };
       } catch (error) {
         throw new AskdareError('unauthorized', { cause: error });
@@ -519,19 +609,24 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
         cid: grant.conversationId,
         ...(grant.identityKey ? { ids: grant.identityKey } : {}),
         ...versionClaim(grant.version),
+        ...(grant.consent
+          ? { cns: { ...consentClaim(grant.consent), n: grant.consent.noted } }
+          : {}),
       }),
 
     async verifyResume(token, botId) {
       try {
         const { payload } = await verify(token, RESUME_TYP, botId);
         const { cid, ids, ver } = payload;
+        const consent = resumeConsent(payload['cns']);
         if (
           typeof payload.sub !== 'string' ||
           !VISITOR_ID.test(payload.sub) ||
           typeof cid !== 'string' ||
           !CONVERSATION_ID.test(cid) ||
           (ids !== undefined && typeof ids !== 'string') ||
-          !validVersion(ver)
+          !validVersion(ver) ||
+          consent === null
         ) {
           throw new AskdareError('not_found');
         }
@@ -540,6 +635,7 @@ export async function createTokenService(options: TokenServiceOptions): Promise<
           conversationId: cid,
           ...(ids === undefined ? {} : { identityKey: ids }),
           ...(ver === undefined ? {} : { version: ver }),
+          ...(consent ? { consent } : {}),
         };
       } catch (error) {
         throw new AskdareError('not_found', { cause: error });

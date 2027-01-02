@@ -14,6 +14,7 @@ const HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   bot_unavailable: 503,
   timeout: 504,
   live_chat: 409,
+  consent_required: 403,
 };
 
 const DEFAULT_MESSAGES: Readonly<Record<ErrorCode, string>> = {
@@ -29,6 +30,7 @@ const DEFAULT_MESSAGES: Readonly<Record<ErrorCode, string>> = {
   bot_unavailable: 'The assistant is currently unavailable.',
   timeout: 'The assistant took too long to respond. Please try again.',
   live_chat: 'A person from the team is handling this chat. Your message goes to them.',
+  consent_required: 'This chat needs your consent first.',
 };
 
 export interface AskdareErrorOptions {

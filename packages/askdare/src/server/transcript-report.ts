@@ -1,5 +1,6 @@
 import type { MessageEndReason } from '../protocol/events';
 import type { VisitorIdentity } from '../security/identity';
+import type { ChatConsentRecord } from './consent-record';
 
 /** One source of an answer, as the visitor saw it under the answer. */
 export interface ChatTranscriptCitation {
@@ -63,4 +64,9 @@ export interface ChatTranscriptReport {
   readonly check?: 'allowed' | 'replaced' | 'withheld' | undefined;
   /** Why the answer ended. */
   readonly reason: MessageEndReason;
+  /**
+   * The visitor's acceptance that covers this turn, for a bot with `consent` and `record`
+   * (ADR-0050). Absent otherwise.
+   */
+  readonly consent?: ChatConsentRecord | undefined;
 }

@@ -40,6 +40,7 @@ export type {
   OpenRouterRouting,
 } from '../openai/profiles/open-router';
 export { openRouter } from '../openai/profiles/open-router';
+export type { ChatConsentRecord } from '../server/consent-record';
 export type {
   ChatConsoleAction,
   ChatConsoleLiveSetting,

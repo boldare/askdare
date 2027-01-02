@@ -6,6 +6,7 @@
  */
 import type { AdminHandoffState, AdminSource } from '../admin/port';
 import type { Bot } from '../bot/define-bot';
+import { consentNote } from '../conversations/consent-notes';
 import {
   formSentNote,
   formShownNote,
@@ -37,7 +38,7 @@ import {
   handoffWordsOf,
 } from '../protocol/handoff';
 import type { VisitorIdentity } from '../security/identity';
-import type { FormGrant, TokenService } from '../security/tokens';
+import type { FormGrant, ResumeConsent, TokenService } from '../security/tokens';
 import { handoffArguments } from '../tools/handoff';
 import type { AdminWriter } from './admin-records';
 import {
@@ -47,6 +48,7 @@ import {
   createAvailability,
   settleWithin,
 } from './availability';
+import { consentRecord } from './consent';
 import {
   consoleLiveFor,
   consoleTarget,
@@ -80,6 +82,11 @@ export interface HandoffVisitor {
    * it, and named by the handoff and lead reports and counts.
    */
   readonly version: string;
+  /**
+   * The request's acceptance and whether its note is stored, for a bot with `consent` (ADR-0050).
+   * A form and the visitor's handoff store the note first when it is due. The reports carry it.
+   */
+  readonly consent?: ResumeConsent | undefined;
 }
 
 export interface HandoffsConfig {
@@ -146,9 +153,16 @@ export interface HandoffsConfig {
     | undefined;
 }
 
-/** The answer of a form's submission, before it becomes a response. */
+/**
+ * The answer of a form's submission, before it becomes a response. `consentNoted` says that it
+ * stored the note of the visitor's acceptance (ADR-0050).
+ */
 export type FormSubmission =
-  | { readonly kind: 'sent'; readonly handoff?: FinalState | undefined }
+  | {
+      readonly kind: 'sent';
+      readonly handoff?: FinalState | undefined;
+      readonly consentNoted?: true | undefined;
+    }
   | { readonly kind: 'invalid'; readonly fields: Readonly<Record<string, string>> }
   | { readonly kind: 'already_sent' }
   | { readonly kind: 'gone' };
@@ -301,7 +315,8 @@ export interface Handoffs {
    * recorded in the conversation as notes, since no model call holds them. A handoff form still
    * open and unsent on the latest history page is answered instead, with a fresh handle: nothing
    * is asked, counted or noted (ADR-0056, decision 2). `signal`, the request's, stops that read
-   * once the visitor is gone.
+   * once the visitor is gone. `consentNoted` says that it stored the note of the visitor's
+   * acceptance first (ADR-0050).
    */
   fromVisitor(
     tokens: TokenService,
@@ -309,7 +324,7 @@ export interface Handoffs {
     visitor: HandoffVisitor,
     conversationId: string,
     signal?: AbortSignal,
-  ): Promise<HandoffResult>;
+  ): Promise<HandoffResult & { readonly consentNoted?: true | undefined }>;
   /** A fresh handle for a form that is still open after a reload; undefined when it can't be. */
   reissue(
     tokens: TokenService,
@@ -358,13 +373,16 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     return record && isActive(record.state) ? record.state : undefined;
   };
 
+  /** Whether `holding` holds the conversation for this bot. */
+  const holds = (bot: Bot): boolean => bot.handoff?.live !== undefined && config.live !== undefined;
+
   /**
    * Runs `work` holding the conversation, as a turn of a bot with live chat does (ADR-0044): a
    * chat the button or the form opens is noted before any turn can append, and none opens while
    * a turn runs. Throws `rate_limited` while a turn holds it; the visitor asks again after it.
    */
   const holding = async <T>(bot: Bot, conversationId: string, work: () => Promise<T>) => {
-    if (!bot.handoff?.live || !config.live) return work();
+    if (!holds(bot)) return work();
     const release = await config.limits.lockConversation(bot, conversationId);
     try {
       return await work();
@@ -443,10 +461,11 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     }
   };
 
-  /** A live chat's first note: without it, nobody's replies reach the visitor. Whether it landed. */
-  const noteLive = async (
+  /** Notes that must land, in 4 attempts: whether they did. `what` names them in the log. */
+  const appendRetried = async (
     conversationId: string,
     items: readonly StoredItem[],
+    what: string,
   ): Promise<boolean> => {
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -454,12 +473,52 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
         return true;
       } catch (error) {
         if (attempt >= 3) {
-          console.error(`[askdare] could not note the live chat: ${hookError(error)}`);
+          console.error(`[askdare] could not note ${what}: ${hookError(error)}`);
           return false;
         }
         await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
       }
     }
+  };
+
+  /** A live chat's first note: without it, nobody's replies reach the visitor. Whether it landed. */
+  const noteLive = (conversationId: string, items: readonly StoredItem[]): Promise<boolean> =>
+    appendRetried(conversationId, items, 'the live chat');
+
+  /**
+   * Stores the note of the visitor's acceptance when it is due (ADR-0050, decision 4): for a bot
+   * that records, and an acceptance not noted yet. Whether it stored one. Unlike the notes above,
+   * it lands before anything else is stored or delivered, or the request fails. Retried as a live
+   * chat's note is, while the conversation is held: by the caller when `held`, here otherwise.
+   * Throws `rate_limited` while a turn holds the conversation, and `upstream_error` when the note
+   * can't be stored.
+   */
+  const noteConsent = async (
+    bot: Bot,
+    conversationId: string,
+    visitor: HandoffVisitor,
+    held: boolean,
+  ): Promise<boolean> => {
+    const grant = visitor.consent;
+    if (!bot.consent?.record || !grant || grant.noted) return false;
+    const store = async (): Promise<void> => {
+      if (!(await appendRetried(conversationId, [consentNote(grant)], "the visitor's consent"))) {
+        throw new AskdareError('upstream_error');
+      }
+    };
+    if (held) {
+      await store();
+      return true;
+    }
+    const release = await config.limits.lockConversation(bot, conversationId);
+    try {
+      await store();
+    } finally {
+      await release().catch((error: unknown) => {
+        console.error(`[askdare] could not release the conversation: ${hookError(error)}`);
+      });
+    }
+    return true;
   };
 
   /**
@@ -629,6 +688,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
     // Exactly role and text: an author never reaches the report.
     const transcript = read?.reported.map(({ role, text }) => ({ role, text }));
     const url = extra.live?.options.url;
+    const consent = consentRecord(bot, visitor.consent);
     const report: ChatHandoffReport = {
       id: handoff.id,
       bot: bot.id,
@@ -647,6 +707,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       // Only with `admin.console.live`: without it, the report stays as it was.
       ...(extra.live ? { live: url ? { url } : {} } : {}),
       ...(extra.missedId === undefined ? {} : { missedId: extra.missedId }),
+      ...(consent ? { consent } : {}),
     };
     return { report, read };
   };
@@ -899,11 +960,15 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
 
     fromVisitor: (tokens, bot, visitor, conversationId, signal) =>
       holding(bot, conversationId, async () => {
+        // Before anything is asked, stored or delivered (ADR-0050, decision 4).
+        const noted = (await noteConsent(bot, conversationId, visitor, holds(bot)))
+          ? { consentNoted: true as const }
+          : {};
         // A person is already asked or writing: the button asks nobody else (ADR-0044).
         const current = await liveState(bot, conversationId);
-        if (current) return { state: current };
+        if (current) return { state: current, ...noted };
         const shown = await openForm(tokens, bot, visitor, conversationId, signal);
-        if (shown) return shown;
+        if (shown) return { ...shown, ...noted };
         const callId = `hv_${crypto.randomUUID().replaceAll('-', '')}`;
         const result = await start(tokens, bot, visitor, conversationId, {
           trigger: 'visitor',
@@ -939,6 +1004,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           state: result.state,
           ...(result.form ? { form: result.form } : {}),
           ...words,
+          ...noted,
         };
       }),
 
@@ -958,6 +1024,11 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
       const { conversationId, callId, locale } = grant;
       const reporter = { ...visitor, locale };
       try {
+        // The acceptance's note before anything is stored or delivered (ADR-0050, decision 4):
+        // here, unless the handoff below holds the conversation, so it is taken once.
+        const heldLater = handoff !== undefined && holds(bot);
+        const notedFirst = !heldLater && (await noteConsent(bot, conversationId, visitor, false));
+        const consent = consentRecord(bot, visitor.consent);
         const leadReport = async (source: ChatLeadReport['source']): Promise<ChatLeadReport> => ({
           id: `ld_${crypto.randomUUID().replaceAll('-', '')}`,
           bot: bot.id,
@@ -970,6 +1041,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           ...(visitor.identity ? { identity: visitor.identity } : {}),
           conversationId,
           source,
+          ...(consent ? { consent } : {}),
         });
         const sent: StoredItem[] = [formSentNote(form.name, callId)];
         // Checked while the form is delivered, never before it: a slow check costs no lead.
@@ -991,7 +1063,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           })().catch((error: unknown) => reportHook('onLead', error));
           config.waitUntil?.(work);
           await note(conversationId, [...sent, ...(await checkedValues)]);
-          return { kind: 'sent' };
+          return notedFirst ? { kind: 'sent', consentNoted: true } : { kind: 'sent' };
         }
         const served = consoleOf(bot);
         // A message left after a live chat nobody joined (ADR-0056, decision 4): a message
@@ -1001,11 +1073,13 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
         let state: FinalState;
         let opened: HandoffResult['live'];
         return await holding(bot, conversationId, async (): Promise<FormSubmission> => {
+          const notedHere = heldLater && (await noteConsent(bot, conversationId, visitor, true));
+          const noted = notedFirst || notedHere ? { consentNoted: true as const } : {};
           // A person is already asked or writing: the form's details are noted, nobody else asked.
           const current = missed === undefined ? await liveState(bot, conversationId) : undefined;
           if (current) {
             await note(conversationId, [...sent, ...(await checkedValues)]);
-            return { kind: 'sent', handoff: current };
+            return { kind: 'sent', handoff: current, ...noted };
           }
           // A console-served bot asks again, since the form can come long after it was shown:
           // with nobody there now, it is kept as a message (ADR-0055, decision 6). The form after a
@@ -1076,7 +1150,7 @@ export function createHandoffs(config: HandoffsConfig): Handoffs {
           } else {
             await note(conversationId, items);
           }
-          return { kind: 'sent', handoff: state };
+          return { kind: 'sent', handoff: state, ...noted };
         });
       } catch (error) {
         await claim.release().catch(() => undefined);
