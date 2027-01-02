@@ -4,7 +4,7 @@ import type { AdminStore, AdminTurnRecord, AdminWriteOptions } from '../admin/po
 import { createBot } from '../bot/define-bot';
 import { adminWriter } from './admin-records';
 import type { TurnRecordInput } from './stream-turn';
-import type { ChatUsageReport } from './usage-report';
+import type { ChatCheckReport, ChatUsageReport } from './usage-report';
 
 const usage = {
   inputTokens: 10,
@@ -314,6 +314,158 @@ describe('adminWriter', () => {
     expect(turns.map((row) => [row.model, row.turns, row.failed, row.fallbackTurns])).toEqual([
       ['backup-model', 2, 1, 2],
       ['test-model', 1, 0, 0],
+    ]);
+  });
+});
+
+describe('adminWriter with checks (ADR-0052, decision 10)', () => {
+  const used = (n: number) => ({
+    inputTokens: 10 * n,
+    cachedInputTokens: n,
+    cacheWriteTokens: n,
+    outputTokens: 2 * n,
+    reasoningTokens: n,
+  });
+  const checked = (
+    model: string | undefined,
+    usage: ReturnType<typeof used> | undefined,
+  ): ChatCheckReport => ({
+    kind: 'commitments',
+    outcome: 'passed',
+    by: 'model',
+    topics: [],
+    ...(model === undefined ? {} : { model }),
+    ...(usage === undefined ? {} : { usage }),
+    durationMs: 900,
+  });
+
+  function recorder() {
+    const written: AdminTurnRecord[] = [];
+    const memory = memoryAdminStore();
+    const store: AdminStore = {
+      ...memory,
+      recordTurn: (record, options) => {
+        written.push(record);
+        return memory.recordTurn(record, options);
+      },
+    };
+    const writer = adminWriter(store, { transcripts: false, retentionDays: 30, onError: () => {} });
+    const bot = createBot({ id: 'support', model: 'model-answered', instructions: 'Help.' });
+    const turn = (
+      conversationId: string,
+      fields: Partial<ChatUsageReport>,
+      charged?: TurnRecordInput['charged'],
+    ) =>
+      writer.turn(bot, 'chat', {
+        usage: {
+          bot: 'support',
+          version: 'default',
+          model: 'model-answered',
+          conversation: 'pseudonym',
+          visitor: 'visitor',
+          startedAt: Date.UTC(2026, 11, 30, 12),
+          durationMs: 100,
+          outcome: 'completed',
+          usage: used(3),
+          steps: 1,
+          tools: [],
+          ...fields,
+        },
+        ...(charged ? { charged } : {}),
+        conversationId,
+        newConversation: true,
+        citations: 1,
+        check: undefined,
+        transcript: undefined,
+      });
+    return { written, memory, turn };
+  }
+
+  it("adds every check's usage to the turn's and the compaction's", async () => {
+    const { written, turn } = recorder();
+    await turn('conv_checked', {
+      compaction: { outcome: 'compacted', usage: used(5), durationMs: 50 },
+      checks: [checked('model-answered', used(1)), checked(undefined, used(2))],
+    });
+    await turn('conv_unknown', { checks: [checked('model-answered', undefined)] });
+    expect(written.map((record) => [record.usage, record.usageByModel])).toEqual([
+      [used(11), undefined],
+      [used(3), undefined],
+    ]);
+  });
+
+  it("puts each check's usage in its model's part, and makes a split for another model", async () => {
+    const { written, memory, turn } = recorder();
+    // The check ran on another model than the turn: the split has two parts.
+    await turn('conv_small', { checks: [checked('model-small', used(1))] });
+    // A split from the turn: the check adds to the part of its model, or to a new one.
+    await turn('conv_split', {
+      usageByModel: [
+        { model: 'model-declined', usage: used(1) },
+        { model: 'model-answered', usage: used(2) },
+      ],
+      checks: [checked('model-declined', used(1)), checked('model-small', used(2))],
+    });
+    expect(written.map((record) => [record.usage, record.usageByModel])).toEqual([
+      [
+        used(4),
+        [
+          { model: 'model-answered', usage: used(3) },
+          { model: 'model-small', usage: used(1) },
+        ],
+      ],
+      [
+        used(6),
+        [
+          { model: 'model-declined', usage: used(2) },
+          { model: 'model-answered', usage: used(2) },
+          { model: 'model-small', usage: used(2) },
+        ],
+      ],
+    ]);
+    const { turns } = await memory.days({ from: '2026-12-30', to: '2026-12-30' });
+    expect(turns.map((row) => [row.model, row.turns, row.usage])).toEqual([
+      ['model-answered', 2, used(5)],
+      ['model-declined', 0, used(2)],
+      ['model-small', 0, used(3)],
+    ]);
+  });
+
+  it("puts a check that would make a ninth part in model's part", async () => {
+    const { written, turn } = recorder();
+    const others = Array.from({ length: 7 }, (_, index) => ({
+      model: `model-${index}`,
+      usage: used(0),
+    }));
+    const usageByModel = [...others, { model: 'model-answered', usage: used(3) }];
+    await turn('conv_full', { usageByModel, checks: [checked('model-ninth', used(1))] });
+    const split = written[0]?.usageByModel;
+    expect(split).toHaveLength(8);
+    expect(split?.find((part) => part.model === 'model-answered')?.usage).toEqual(used(4));
+    expect(split?.some((part) => part.model === 'model-ninth')).toBe(false);
+    expect(written[0]?.usage).toEqual(used(4));
+  });
+
+  it("keeps the turn's charge as a part once a check used tokens, and drops it with a compaction", async () => {
+    const { written, turn } = recorder();
+    await turn('conv_a', { checks: [checked('model-small', used(1))] }, { costUsd: 0.5 });
+    await turn('conv_b', { checks: [checked('model-small', undefined)] }, { costUsd: 0.5 });
+    await turn('conv_c', {}, { costUsd: 0.5 });
+    await turn(
+      'conv_d',
+      {
+        compaction: { outcome: 'compacted', usage: used(5), durationMs: 50 },
+        checks: [checked('model-small', used(1))],
+      },
+      { costUsd: 0.5 },
+    );
+    await turn('conv_e', { checks: [checked('model-small', used(1))] });
+    expect(written.map(({ costUsd, costPartial }) => [costUsd, costPartial])).toEqual([
+      [0.5, true],
+      [0.5, undefined],
+      [0.5, undefined],
+      [undefined, undefined],
+      [undefined, undefined],
     ]);
   });
 });

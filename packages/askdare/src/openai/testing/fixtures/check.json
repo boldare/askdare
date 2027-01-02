@@ -1,0 +1,165 @@
+{
+  "_comment": "Bodies of POST /v1/responses for a check call (0.11-g1): Structured Outputs with a check's schema. NOT recorded live: no paid call was made for this task. They have the shape of grader.json, which follows the Responses API reference and the Structured Outputs guide ('Handling edge cases': refusal content, status 'incomplete' with incomplete_details.reason 'max_output_tokens'). The 400 has the shape of an invalid_request_error on text.format. Its message is a placeholder with a marker, which must never reach a log. The model name is a placeholder.",
+  "ok": {
+    "id": "resp_check",
+    "object": "response",
+    "created_at": 1798000000,
+    "status": "completed",
+    "incomplete_details": null,
+    "model": "check-model-2026-12-01",
+    "output": [
+      {
+        "id": "rs_check",
+        "type": "reasoning",
+        "summary": []
+      },
+      {
+        "id": "msg_check",
+        "type": "message",
+        "status": "completed",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "{\"price\": \"unsupported\", \"refund\": \"none\", \"rule\": \"none\"}",
+            "annotations": [],
+            "logprobs": []
+          }
+        ]
+      }
+    ],
+    "store": false,
+    "usage": {
+      "input_tokens": 2000,
+      "input_tokens_details": {
+        "cached_tokens": 1000
+      },
+      "output_tokens": 200,
+      "output_tokens_details": {
+        "reasoning_tokens": 120
+      },
+      "total_tokens": 2200
+    }
+  },
+  "refusal": {
+    "id": "resp_check",
+    "object": "response",
+    "created_at": 1798000000,
+    "status": "completed",
+    "incomplete_details": null,
+    "model": "check-model-2026-12-01",
+    "output": [
+      {
+        "id": "msg_check",
+        "type": "message",
+        "status": "completed",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "refusal",
+            "refusal": "I'm sorry, I can't help with that."
+          }
+        ]
+      }
+    ],
+    "store": false,
+    "usage": {
+      "input_tokens": 2000,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens": 12,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 2012
+    }
+  },
+  "truncated": {
+    "id": "resp_check",
+    "object": "response",
+    "created_at": 1798000000,
+    "status": "incomplete",
+    "incomplete_details": {
+      "reason": "max_output_tokens"
+    },
+    "model": "check-model-2026-12-01",
+    "output": [
+      {
+        "id": "rs_check",
+        "type": "reasoning",
+        "summary": []
+      },
+      {
+        "id": "msg_check",
+        "type": "message",
+        "status": "incomplete",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "{\"price\": \"unsup",
+            "annotations": [],
+            "logprobs": []
+          }
+        ]
+      }
+    ],
+    "store": false,
+    "usage": {
+      "input_tokens": 2000,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens": 1000,
+      "output_tokens_details": {
+        "reasoning_tokens": 990
+      },
+      "total_tokens": 3000
+    }
+  },
+  "malformed": {
+    "id": "resp_check",
+    "object": "response",
+    "created_at": 1798000000,
+    "status": "completed",
+    "incomplete_details": null,
+    "model": "check-model-2026-12-01",
+    "output": [
+      {
+        "id": "msg_check",
+        "type": "message",
+        "status": "completed",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "The answer looks fine to me.",
+            "annotations": [],
+            "logprobs": []
+          }
+        ]
+      }
+    ],
+    "store": false,
+    "usage": {
+      "input_tokens": 2000,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens": 9,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 2009
+    }
+  },
+  "unsupportedFormat": {
+    "error": {
+      "message": "Invalid parameter: 'text.format' of type 'json_schema' is not supported with this model. Xq7Lm2Vr9Kt",
+      "type": "invalid_request_error",
+      "param": "text.format",
+      "code": null
+    }
+  }
+}

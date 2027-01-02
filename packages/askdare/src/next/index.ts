@@ -53,6 +53,7 @@ export type {
   ChatTranscriptReport,
 } from '../server/transcript-report';
 export type {
+  ChatCheckReport,
   ChatCompactionReport,
   ChatTokenUsage,
   ChatToolCallReport,

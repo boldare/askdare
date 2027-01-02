@@ -1225,3 +1225,93 @@ describe('what each model call can write (ADR-0047, decision 4)', () => {
     expect(await spent()).toBe(5_140 + 4_106 + 1_034);
   });
 });
+
+describe('check budget (ADR-0052, decision 4)', () => {
+  const roomy = createBot({
+    id: 'support',
+    model: 'm',
+    instructions: 'x',
+    limits: { maxOutputTokens: 100, dailyTokens: 100_000, dailyTokensPerIp: 10_000 },
+  });
+  const IP_KEY = 'ask:ti:support:ip:2026-10-29';
+  const GLOBAL_KEY = 'ask:tg:2026-10-29';
+  /** 4,000 characters and 1,000 output tokens: 2,000 + 1,000 on each budget. */
+  const CHECK = { inputChars: 4_000, maxOutputTokens: 1_000 };
+  /** 1,000 uncached input + 1,000 cached at a tenth + 200 output: 1,300. */
+  const USED = {
+    inputTokens: 2_000,
+    cachedInputTokens: 1_000,
+    cacheWriteTokens: 0,
+    outputTokens: 200,
+    reasoningTokens: 0,
+  };
+
+  async function settledTurn(globalDailyTokens = 1_000_000) {
+    const state = setup(Date.parse('2026-10-29T12:00:00Z'), globalDailyTokens);
+    const reservation = await state.limits.beginTurn(roomy, turn('ip', 'v'));
+    await reservation.settle(usage(100, 10), 'conv_1');
+    const spentAll = async () => [
+      await state.spent(),
+      await state.spent(IP_KEY),
+      await state.spent(GLOBAL_KEY),
+    ];
+    return { reservation, spentAll };
+  }
+
+  it("holds ceil(chars / 2) + output on the bot's, the IP's and the global budget", async () => {
+    const { reservation, spentAll } = await settledTurn();
+    expect(await spentAll()).toEqual([110, 110, 110]);
+    expect(await reservation.check(CHECK)).toBeDefined();
+    expect(await spentAll()).toEqual([3_110, 3_110, 3_110]);
+  });
+
+  it("holds it on the bot's and the global budget only, for an eval turn", async () => {
+    const { limits, spent } = setup(Date.parse('2026-10-29T12:00:00Z'), 1_000_000);
+    const reservation = await limits.beginEvalTurn(roomy, { inputChars: 20 });
+    await reservation.settle(usage(100, 10), 'eval-1');
+    expect(await reservation.check(CHECK)).toBeDefined();
+    expect(await spent()).toBe(3_110);
+    expect(await spent(GLOBAL_KEY)).toBe(3_110);
+    expect(await spent('ask:ti:support:undefined:2026-10-29')).toBe(0);
+  });
+
+  it("refuses a check a budget can't cover, and holds nothing on any budget", async () => {
+    const { reservation, spentAll } = await settledTurn();
+    // The IP's 10,000 can't hold 10,000 more: the bot's and the global hold is given back.
+    expect(await reservation.check({ inputChars: 0, maxOutputTokens: 10_000 })).toBeUndefined();
+    expect(await spentAll()).toEqual([110, 110, 110]);
+    // The same for the global budget, the last one held.
+    const tight = await settledTurn(2_000);
+    expect(await tight.reservation.check(CHECK)).toBeUndefined();
+    expect(await tight.spentAll()).toEqual([110, 110, 110]);
+  });
+
+  it('lets a store error through', async () => {
+    let failing = false;
+    const memory = memoryStore();
+    const limits = createLimits({
+      store: {
+        shared: false,
+        hit: (...args) => (failing ? Promise.reject(new Error('down')) : memory.hit(...args)),
+      },
+    });
+    const reservation = await limits.beginTurn(roomy, turn('ip', 'v'));
+    failing = true;
+    await expect(reservation.check(CHECK)).rejects.toThrow('down');
+  });
+
+  it('charges budgetTokens(usage) once settled, in place of the estimate', async () => {
+    const { reservation, spentAll } = await settledTurn();
+    const held = await reservation.check(CHECK);
+    await held?.settle(USED);
+    expect(budgetTokens(USED)).toBe(1_300);
+    expect(await spentAll()).toEqual([1_410, 1_410, 1_410]);
+  });
+
+  it('keeps the estimate of a check that never settles', async () => {
+    const { reservation, spentAll } = await settledTurn();
+    await reservation.check(CHECK);
+    await reservation.check(CHECK);
+    expect(await spentAll()).toEqual([6_110, 6_110, 6_110]);
+  });
+});

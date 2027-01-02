@@ -136,8 +136,8 @@ export interface TranscriptionReservation {
 }
 
 /**
- * Budget held for one model call besides a turn's: a compaction after a turn, or an eval run's
- * grader. Without `settle`, the estimate stays charged.
+ * Budget held for one model call besides a turn's: a compaction after a turn, a check of a turn's
+ * answer, or an eval run's grader. Without `settle`, the estimate stays charged.
  */
 export interface CompactionReservation {
   /** Replaces the estimate with the call's real usage. */
@@ -170,6 +170,15 @@ export interface TurnReservation {
    * 2,000 output tokens. Undefined when a budget can't cover it: the conversation isn't compacted.
    */
   compaction(inputTokens: number): Promise<CompactionReservation | undefined>;
+  /**
+   * Holds the budget for one check of the turn's answer (ADR-0052, decision 4), on every budget
+   * the turn holds: its prompt and input as text, plus all the output it may write. Undefined when
+   * a budget can't cover it: the check doesn't run.
+   */
+  check(keys: {
+    readonly inputChars: number;
+    readonly maxOutputTokens: number;
+  }): Promise<CompactionReservation | undefined>;
 }
 
 export interface Limits {
@@ -489,28 +498,40 @@ export function createLimits(options: LimitsOptions): Limits {
         await store.hit(inputKey, CONVERSATION_TTL, history - previous);
         if (!keys.conversationId) await store.hit(`ask:c:${conversationId}`, CONVERSATION_TTL, 1);
       },
-      async compaction(inputTokens) {
-        const estimate = budgetTokens({
-          inputTokens,
-          cachedInputTokens: inputTokens,
-          cacheWriteTokens: 0,
-          outputTokens: COMPACTION_OUTPUT_TOKENS,
-          reasoningTokens: 0,
-        });
-        try {
-          await reserve(list, () => estimate);
-        } catch (error) {
-          if (error instanceof AskdareError && error.code === 'budget_exceeded') return undefined;
-          throw error;
-        }
-        return {
-          async settle(usage) {
-            const actual = budgetTokens(usage);
-            await Promise.all(
-              list.map((budget) => store.hit(budget.key, 2 * DAY, actual - estimate)),
-            );
-          },
-        };
+      compaction: (inputTokens) =>
+        holdCall(
+          list,
+          budgetTokens({
+            inputTokens,
+            cachedInputTokens: inputTokens,
+            cacheWriteTokens: 0,
+            outputTokens: COMPACTION_OUTPUT_TOKENS,
+            reasoningTokens: 0,
+          }),
+        ),
+      check: ({ inputChars, maxOutputTokens }) =>
+        holdCall(list, textTokens(inputChars) + maxOutputTokens),
+    };
+  };
+
+  /**
+   * Holds `estimate` on every budget of `list` for one model call after a turn. Undefined, and
+   * nothing held, when a budget can't cover it.
+   */
+  const holdCall = async (
+    list: readonly Budget[],
+    estimate: number,
+  ): Promise<CompactionReservation | undefined> => {
+    try {
+      await reserve(list, () => estimate);
+    } catch (error) {
+      if (error instanceof AskdareError && error.code === 'budget_exceeded') return undefined;
+      throw error;
+    }
+    return {
+      async settle(usage) {
+        const actual = budgetTokens(usage);
+        await Promise.all(list.map((budget) => store.hit(budget.key, 2 * DAY, actual - estimate)));
       },
     };
   };

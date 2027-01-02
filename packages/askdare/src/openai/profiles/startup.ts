@@ -1,5 +1,9 @@
 import type { Bot } from '../../bot/define-bot';
-import { checkProviderSupport, type ProviderSetup } from '../../model/provider-checks';
+import {
+  type CheckModel,
+  checkProviderSupport,
+  type ProviderSetup,
+} from '../../model/provider-checks';
 import type { ProviderProfile } from './profile';
 
 export type { ProviderSetup } from '../../model/provider-checks';
@@ -7,9 +11,15 @@ export type { ProviderSetup } from '../../model/provider-checks';
 /**
  * Refuses, at startup, a bot that uses what its provider doesn't have (ADR-0042, decision 4):
  * nothing is silently dropped. A function of one bot and one provider, so that a resolver can run
- * it when it first returns a provider.
+ * it when it first returns a provider. A check's model needs `structuredOutputs: true`, as the
+ * grader's does (ADR-0042, decision 8).
  */
-export function checkBotOnProvider(bot: Bot, profile: ProviderProfile, setup: ProviderSetup): void {
+export function checkBotOnProvider(
+  bot: Bot,
+  profile: ProviderProfile,
+  setup: ProviderSetup,
+  checks: readonly CheckModel[] = [],
+): void {
   checkProviderSupport(
     bot,
     {
@@ -20,6 +30,7 @@ export function checkBotOnProvider(bot: Bot, profile: ProviderProfile, setup: Pr
       structuredOutputs: (id) => profile.model(id).structuredOutputs,
     },
     setup,
+    checks,
   );
 }
 

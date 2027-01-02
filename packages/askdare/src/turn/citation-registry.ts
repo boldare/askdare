@@ -84,7 +84,10 @@ export class CitationRegistry {
   readonly sources: KnowledgeSources = new Map();
   /** Passages of the bot's own index this turn can cite; undefined without one. */
   readonly passages: PassageLookup | undefined;
-  /** The eval path's observer (ADR-0035); undefined for the chat. */
+  /**
+   * The observer of the eval path (ADR-0035), or of a chat turn whose check reads the sources
+   * (ADR-0052, decision 4). Undefined otherwise, so the turn keeps no passage text.
+   */
   readonly #observe: TurnObserver | undefined;
   /** For the observer: each searched file's knowledge path and the text the model read. */
   readonly #files = new Map<string, { readonly path: string | undefined; readonly text: string }>();

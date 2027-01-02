@@ -32,7 +32,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 });
 ```
 
-Multiply the counters by your model's prices to get money. Cached input is part of the input and usually costs less; reasoning tokens are part of the output. `conversation` is a pseudonym that stays the same for every turn of a conversation, so you can sum a conversation's cost without knowing whose it was. [Costs](costs.md) explains what drives them. On [OpenRouter](providers.md#costs), `costUsd` is the turn's charge in US dollars. When more than one model ran in a turn, `usageByModel` holds each model's tokens: count those by their own model rather than all of `usage` under `model`.
+Multiply the counters by your model's prices to get money. Cached input is part of the input and usually costs less. Reasoning tokens are part of the output. `conversation` is a pseudonym that stays the same for every turn of a conversation, so you can sum a conversation's cost without knowing whose it was. [Costs](costs.md) explains what drives them. On [OpenRouter](providers.md#costs), `costUsd` is the turn's charge in US dollars. When more than one model ran in a turn, `usageByModel` holds each model's tokens: count those by their own model rather than all of `usage` under `model`. A `compaction` after the turn and the `checks` of its answer carry their own `usage`, which `usage`, `usageByModel` and `costUsd` leave out: add them for the turn's whole cost.
 
 ## Tracing with OpenTelemetry
 
@@ -95,6 +95,7 @@ onUsage: async ({ bot, version, usage }) => {
 The full list is in [Configuration](route-handler.md#onusage). In short:
 
 - **Counted:** input, cached input, cache-write input, output and reasoning tokens; model calls; tool calls with their durations and outcomes.
+- **For each check of an answer:** its kind, outcome, model, tokens and duration, never what it read or reasoned. No setting turns a check on yet.
 - **Named:** the bot, the model and the prompt version.
 - **Identified by pseudonyms:** the conversation and the visitor (or the signed-in user), as HMACs that change when `CHAT_SECRET` rotates, even with `CHAT_SECRET_PREVIOUS` ([Rotating secrets](privacy.md#rotating-secrets)).
 - **Never included:** message text, tool arguments or results, file names, IP addresses, raw conversation or visitor IDs, and for remote calls the URL, the headers and the server's answer.

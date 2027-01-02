@@ -1,3 +1,4 @@
+import { untrustedInput } from '../checks/untrusted';
 import type { GradeResult } from '../gateway';
 import type { EvalCheckVerdict } from '../protocol/eval';
 import { UNTRUSTED } from '../tools/outputs';
@@ -115,7 +116,7 @@ export function graderInput(answer: string, citations: readonly ObservedCitation
         ? '(text not available)'
         : citation.text.slice(0, MAX_PASSAGE_CHARS),
   }));
-  return JSON.stringify({ [UNTRUSTED]: { finalAnswer: answer, citedPassages: passages } });
+  return untrustedInput({ finalAnswer: answer, citedPassages: passages });
 }
 
 /** Why the graded checks of a run weren't graded. */

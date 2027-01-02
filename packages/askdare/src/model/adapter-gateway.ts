@@ -8,6 +8,7 @@ import { guardedInstructions } from '../turn/instructions';
 import type { TurnPort } from '../turn/port';
 import { runTurn } from '../turn/run-turn';
 import { callSettings, modelReplies } from './adapter-call';
+import { adapterCheck } from './adapter-check';
 import { adapterGrade } from './adapter-grade';
 import { adapterTurnPort } from './adapter-port';
 import { adapterTools } from './adapter-tools';
@@ -91,10 +92,10 @@ async function adapterChecks(
 }
 
 /**
- * The {@link ModelGateway} of an adapter (ADR-0047, decision 1): core's turn loop and the eval
- * grader through the adapter's one model call. It has no moderation, compaction or vector stores,
- * and takes no uploads or recordings: `createChatHandler` refuses bots that need them, so the two
- * methods here only guard against a request that shouldn't have come this far.
+ * The {@link ModelGateway} of an adapter (ADR-0047, decision 1): core's turn loop, the eval grader
+ * and the checks through the adapter's one model call. It has no moderation, compaction or vector
+ * stores, and takes no uploads or recordings: `createChatHandler` refuses bots that need them, so
+ * the two methods here only guard against a request that shouldn't have come this far.
  */
 export function adapterGateway(checked: CheckedAdapter): ModelGateway {
   const unavailable = async (what: string): Promise<never> => {
@@ -111,6 +112,7 @@ export function adapterGateway(checked: CheckedAdapter): ModelGateway {
     runTurn: async (request) => runTurn(turnPort(request), request),
     turnPort,
     grade: (request) => adapterGrade(checked, request),
+    check: (request) => adapterCheck(checked, request),
     evalInputs: ({ bot, version, context }) => ({
       instructions: guardedInstructions(bot, instructionsFor(bot, version)(context)),
       tools: adapterTools(bot, modelReplies(checked, bot.model) ?? 'off'),
