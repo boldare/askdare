@@ -568,7 +568,9 @@ export function createLimits(options: LimitsOptions): Limits {
     async checkSession(bot, keys) {
       assertEnabled();
       if (keys.returningVisitorId) {
-        await enforce(`ask:sv:${bot.id}:${keys.returningVisitorId}`, HOUR, 12);
+        // A signed-in visitor's page of a bot with consent can need two sessions: the first names
+        // the user, the second brings their own conversation and its acceptance (ADR-0050).
+        await enforce(`ask:sv:${bot.id}:${keys.returningVisitorId}`, HOUR, bot.consent ? 30 : 12);
       } else {
         await enforce(`ask:s:${bot.id}:${keys.clientIp}`, HOUR, bot.limits.sessionsPerIpPerHour);
       }

@@ -992,3 +992,68 @@ describe('ChatClient with a human check', () => {
     expect(calls[0]?.body).toEqual({ botId: 'support' });
   });
 });
+
+describe('ChatClient.post after a consent note (ADR-0050)', () => {
+  const KEY = 'askdare:support:resume';
+
+  it('keeps the resume token a form or a handoff returns, while the conversation shows', async () => {
+    const storage = memoryStorage();
+    storage.set(KEY, 'resume-old');
+    const { fetch } = fakeFetch({
+      messages: (call) =>
+        call.url.endsWith('/forms')
+          ? Response.json({ state: 'sent', resumeToken: 'resume-form' })
+          : call.url.endsWith('/handoff')
+            ? Response.json({ state: 'sent', resumeToken: 'resume-handoff' })
+            : Response.json({ state: 'live', messages: [], resumeToken: 'resume-live' }),
+    });
+    const chat = client(fetch, storage);
+    expect((await chat.post('/forms', { form: 'f', values: {} })).status).toBe(200);
+    expect(storage.get(KEY)).toBe('resume-form');
+    expect(chat.place).toEqual({ key: KEY, token: 'resume-form' });
+    await chat.post('/handoff');
+    expect(chat.place).toEqual({ key: KEY, token: 'resume-handoff' });
+    // Only those two routes hand one out.
+    await chat.post('/live');
+    expect(storage.get(KEY)).toBe('resume-handoff');
+  });
+
+  it('ignores it once someone else is signed in, and in a refused answer', async () => {
+    const storage = memoryStorage();
+    storage.set(KEY, 'resume-old');
+    let signedIn = false;
+    let refuse = false;
+    let chat: ChatClient | undefined;
+    const impl = async (input: RequestInfo | URL): Promise<Response> => {
+      if (String(input).endsWith('/session')) {
+        return Response.json({
+          accessToken: 'token',
+          expiresAt: Date.now() / 1000 + 900,
+          resumable: true,
+          ...(signedIn ? { identified: true, identityKey: 'ada' } : {}),
+        });
+      }
+      if (refuse) {
+        return Response.json(
+          { error: { code: 'rate_limited', message: 'Wait.' }, resumeToken: 'resume-refused' },
+          { status: 429 },
+        );
+      }
+      // The page signs someone in while the form is on its way.
+      signedIn = true;
+      await chat?.identify('ada.jwt.token');
+      return Response.json({ state: 'sent', resumeToken: 'resume-noted' });
+    };
+    chat = client(impl as typeof fetch, storage);
+    const place = chat.place;
+    expect((await chat.post('/forms', { form: 'f', values: {} }, undefined, place)).status).toBe(
+      200,
+    );
+    expect(storage.get(KEY)).toBe('resume-old');
+    expect(storage.get(`${KEY}:ada`)).toBeUndefined();
+
+    refuse = true;
+    expect((await chat.post('/forms', { form: 'f', values: {} })).status).toBe(429);
+    expect(storage.get(`${KEY}:ada`)).toBeUndefined();
+  });
+});

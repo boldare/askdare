@@ -101,6 +101,16 @@ export interface ChatConfig {
    */
   readonly liveJoin?: { readonly checkSeconds?: number };
   /**
+   * Present for a bot that asks for consent before the chat (ADR-0050): when the chat asks, the
+   * hash of the text it shows (`consent.*` in `widget.texts`, the controller filled in), which
+   * `POST /session` takes back as the visitor's acceptance, and the privacy link under the question.
+   */
+  readonly consent?: {
+    readonly when: 'first-message';
+    readonly text: string;
+    readonly privacyUrl?: string;
+  };
+  /**
    * Every look of a bot with several, `default` included, by name (ADR-0041). Absent for a bot
    * with one look.
    */

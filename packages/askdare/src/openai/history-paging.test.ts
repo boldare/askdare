@@ -1,6 +1,7 @@
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { consentNote } from '../conversations/consent-notes';
 import { visitorItems } from '../conversations/handoff-notes';
 import type { StoredItem } from '../conversations/port';
 import { historyReader } from '../conversations/provider-history';
@@ -108,6 +109,27 @@ describe('openaiConversations history: pages of whole turns (ADR-0024, decision 
     expect(new Set(pages.flatMap((page) => [...(page.toPerson ?? [])]))).toEqual(
       new Set(live.map(([, message]) => message?.id)),
     );
+  });
+
+  it('keeps a consent note with the turn after it for a bot with consent (ADR-0050)', async () => {
+    const stored = [
+      consentNote({ version: 'v1', at: 1_798_110_000, locale: 'en', text: '3f9a1c0be2d47a65' }),
+      ...Array.from({ length: 50 }, (_, turn): StoredItem[] => [
+        { id: `itm_q${turn}`, type: 'message', role: 'user', parts: [{ type: 'text', text: 'Q' }] },
+        {
+          id: `itm_r${turn}`,
+          type: 'message',
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'A' }],
+        },
+      ]).flat(),
+    ];
+    serve('conv_consent', stored, []);
+    const pages = await readEveryPage(read, 'conv_consent', { consentNotes: true });
+    expect(pages.map((page) => page.messages.length)).toEqual([100]);
+    const without = await readEveryPage(read, 'conv_consent', {});
+    expect(without.map((page) => page.messages.length)).toEqual([100, 0]);
+    expect(pages[0]?.messages).toEqual(without[0]?.messages);
   });
 
   it('answers a short conversation with one page and no cursor, as before', async () => {

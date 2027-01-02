@@ -3,9 +3,9 @@ import type { ConversationItem } from 'openai/resources/conversations/items';
 import {
   HISTORY_ITEMS,
   historyPageFromItems,
-  leadsToPerson,
   pageOfTurns,
   type RawPage,
+  turnLeads,
 } from '../conversations/history';
 import type { HistoryPage, HistoryRequest } from '../conversations/provider-history';
 import { citedSourceIds } from '../knowledge/markers';
@@ -70,8 +70,10 @@ export async function listHistory(
     names,
     live,
     toPerson,
+    consentNotes,
   }: HistoryRequest = {},
 ): Promise<HistoryPage> {
+  const leads = turnLeads({ toPerson, consentNotes });
   const { items, next } = await pageOfTurns(
     async (cursor, limit): Promise<RawPage<ConversationItem>> => {
       const page = await client.conversations.items.list(
@@ -95,7 +97,7 @@ export async function listHistory(
     },
     startsTurn,
     before,
-    toPerson ? (item) => leadsToPerson(fromConversationItem(item)) : undefined,
+    leads && ((item) => leads(fromConversationItem(item))),
   );
   const sources: KnowledgeSources = new Map();
   // Oldest first, so the newest search results win when a file was retagged in between. A turn's

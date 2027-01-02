@@ -178,6 +178,7 @@ const callback = defineForm({
 | `visitor` | `string` | The same pseudonym (HMAC) `onUsage`, `onFeedback` and `onHandoff` report. |
 | `identity` | `VisitorIdentity` | The signed-in user, verified. Absent for anonymous visitors. |
 | `conversationId` | `string` | The conversation in your conversation store. Never sent to the browser. |
+| `consent` | `{ version, at, locale, text }` | The visitor's acceptance that covers the form, for a bot with [`consent`](consent.md) and `record`: the text's version, when they agreed in epoch milliseconds, the language and the text's hash. Absent otherwise. |
 | `source` | object | `{ kind: 'model' }` for a form the model showed. `{ kind: 'handoff', reason, trigger, delivered: false, why, missedId? }` for a message left through a [handoff's form](handoff.md#contact-details), because nobody was available (`why: 'unavailable'`), the request couldn't be delivered (`'failed'`), or nobody joined its live chat (`'missed'`, [after a live chat nobody joined](handoff.md#after-a-live-chat-nobody-joined)). Only with `'missed'`, `missedId` is the `id` of the request nobody joined, as its `onHandoff` report or live channel had it, and `reason` and `trigger` are that request's. |
 
 A message left through a handoff is different in one way: `onLead` is awaited then, with ten seconds, because whether it succeeded decides whether the visitor sees "saved" or "failed".
@@ -225,6 +226,8 @@ Mark the fields the bot needs to go on helping, such as a topic or a product, no
 ## Consent
 
 A `consent` field is a checkbox with your own wording, linked to your privacy policy when the bot has `widget.disclosure.privacyUrl`. askdare doesn't require one: whether you need consent to contact the visitor, and how to word it, is yours to decide ([Compliance](compliance.md#2-personal-data-gdpr)). With `required: true`, the form can't be sent unticked, and `onLead` gets `consent: true`.
+
+The field and the bot's [`consent`](consent.md) setting are separate, and neither fills in the other. The field asks for what the form is for, such as "contact me about my request". The setting covers the chat as a whole, and its acceptance comes in the report as `consent`, beside `values`.
 
 ## Limits
 

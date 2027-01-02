@@ -1,6 +1,7 @@
 import type { AdminTurnRecord } from '../admin/port';
 import type { Bot, BotContext } from '../bot/define-bot';
 import { checksInput, checksOutput } from '../bot/guardrails';
+import { consentNote } from '../conversations/consent-notes';
 import { settledAnswerItems } from '../conversations/guard-notes';
 import { conversationGone } from '../conversations/owner';
 import type { ConversationInfo, ConversationStore } from '../conversations/port';
@@ -33,9 +34,11 @@ import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../protocol/version';
 import { turnKey, turnLogTtl } from '../resume/turn-key';
 import type { TurnEventLog } from '../resume/turn-log';
 import { type TurnLogWriter, turnLogWriter } from '../resume/turn-log-writer';
+import type { ConsentGrant } from '../security/tokens';
 import { loadTurnTools } from '../tools/load';
 import type { TurnFallback } from '../turn/port';
 import { addUsage, ZERO_USAGE } from '../usage';
+import { consentRecord } from './consent';
 import { GatewayUnavailableError } from './gateway-unavailable';
 import { blockedError, type GuardOptions, guardInput, guardOutput } from './guardrails';
 import type { ChatTranscriptCitation, ChatTranscriptReport } from './transcript-report';
@@ -103,8 +106,20 @@ export interface StreamTurnOptions {
   readonly waitUntil?: ((work: Promise<unknown>) => void) | undefined;
   /** Turns the visitor's or user's ID into OpenAI's `safety_identifier` (an HMAC). */
   readonly pseudonym: (value: string) => Promise<string>;
-  /** Issues the client-side handle for a new conversation, and a fresh one after each turn. */
-  readonly issueResumeToken: (conversationId: string) => Promise<string>;
+  /**
+   * Issues the client-side handle for a new conversation, and a fresh one after each turn. With
+   * `consent`, `noted` says whether the acceptance's note is stored in the conversation.
+   */
+  readonly issueResumeToken: (conversationId: string, noted?: boolean) => Promise<string>;
+  /**
+   * The turn's acceptance and whether its note is stored, for a bot with `consent`; only
+   * `POST /messages` sets it (ADR-0050, decisions 4 and 8). The turn stores the note with its
+   * opening when the bot records and it isn't noted, never with an approval. `message.end` then
+   * brings a resume token after every turn, a conversation's first included.
+   */
+  readonly consent?:
+    | { readonly grant: ConsentGrant | undefined; readonly noted: boolean }
+    | undefined;
   /**
    * Settles the budget after a completed turn, with real usage, its conversation and the input of
    * its last model call (the history the next turn replays). `partial` when a call's usage is
@@ -558,6 +573,11 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
             : options.text;
         input = text;
         if (visitorLeft()) return;
+        const accepted = options.consent;
+        const note =
+          accepted?.grant && !accepted.noted && bot.consent?.record && !options.approval
+            ? consentNote(accepted.grant)
+            : undefined;
         if (conversationId === undefined) {
           conversationId = await conversations.create(
             { botId: bot.id, owner: options.owner },
@@ -565,7 +585,11 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           );
           // Before its handle leaves the server, so no other turn can reach it first.
           if (options.lockConversation) release = await options.lockConversation(conversationId);
-          const resumeToken = await options.issueResumeToken(conversationId);
+          // Not noted yet: the first request to the model can still fail.
+          const resumeToken = await options.issueResumeToken(
+            conversationId,
+            accepted ? false : undefined,
+          );
           await startLog(conversationId, messageId);
           if (visitorLeft()) {
             // They never received its handle, so nobody could reach or delete it later.
@@ -594,6 +618,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           attachments: options.attachments ?? [],
           ...(options.files ? { files: options.files } : {}),
           pageContext: options.pageContext,
+          ...(note ? { consentNote: note } : {}),
           context: options.context,
           promptVersion: options.version,
           visitorId: options.visitorId,
@@ -668,10 +693,17 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         // turn ended, so its first read of POST /live finds the chat (ADR-0044).
         await runAfterTurn();
         // A resumed conversation gets a fresh handle: its 30 days count from the last message.
-        // Best effort: the old handle stays valid until it expires.
-        const resumeToken = options.conversationId
-          ? await options.issueResumeToken(conversationId).catch(() => undefined)
-          : undefined;
+        // Best effort: the old handle stays valid until it expires. With an acceptance, after a
+        // first turn too, since its opening, the note with it, is stored once a model call answered.
+        const resumeToken =
+          options.conversationId || accepted
+            ? await options
+                .issueResumeToken(
+                  conversationId,
+                  accepted ? accepted.noted || note !== undefined : undefined,
+                )
+                .catch(() => undefined)
+            : undefined;
         // Best effort too: an answer without a handle just can't be rated.
         const feedback =
           result.answerItemId && options.issueFeedback && released === 'allowed'
@@ -878,6 +910,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
         }
         const check = checked();
         const withheld = check === 'withheld';
+        const consent = consentRecord(bot, options.consent?.grant);
         transcriptReport = {
           bot: bot.id,
           version: options.version,
@@ -897,6 +930,7 @@ export function streamTurn(options: StreamTurnOptions): ReadableStream<Uint8Arra
           citations: withheld ? [] : citations,
           ...(check ? { check } : {}),
           reason: finishReason,
+          ...(consent ? { consent } : {}),
         };
         if (!options.transcript) return;
         try {

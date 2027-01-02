@@ -230,6 +230,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `citations` | `ChatTranscriptCitation[]` | The sources shown with the answer: `index` (the `[n]` marker), `title` and `url` when there is one. Empty for a withheld answer. |
 | `check` | `'allowed' \| 'replaced' \| 'withheld'` | What output checks decided. Absent for bots without them. |
 | `reason` | `string` | Why the answer ended: `completed`, `max_steps`, `max_output_tokens` or `content_filter`. |
+| `consent` | `{ version, at, locale, text }` | The visitor's acceptance that covers the turn, for a bot with [`consent`](consent.md) and `record`: the text's version, when they agreed in epoch milliseconds, the language and the text's hash. Absent otherwise. |
 
 ## `admin`
 

@@ -172,6 +172,37 @@ describe('askdare doctor', () => {
     expect((await of({})).text).not.toContain('transparency.');
   });
 
+  it('warns about consent without a controller or a privacy link, and notes record: false (ADR-0050)', async () => {
+    const of = (consent: true | { controller?: string; privacyUrl?: string; record?: boolean }) =>
+      run(
+        app({
+          development: true,
+          bots: [createBot({ id: 'asking', model: 'gpt-test', instructions: 'x', consent })],
+        }),
+      );
+    const CONTROLLER =
+      '! The consent question names no controller: its text says "The operator of this website", which identifies nobody.';
+    const LINK = '! The consent question links no privacy policy.';
+    const RECORD = "i Visitors' consent isn't recorded (consent.record: false).";
+    const bare = await of(true);
+    expect(bare.failures).toBe(0);
+    expect(bare.text).toContain(CONTROLLER);
+    expect(bare.text).toContain(
+      '→ Set consent.controller to whoever processes what visitors write',
+    );
+    expect(bare.text).toContain(LINK);
+    expect(bare.text).not.toContain(RECORD);
+    output = [];
+    const unrecorded = await of({ controller: 'Acme Ltd.', privacyUrl: '/privacy', record: false });
+    expect(unrecorded.text).not.toContain(CONTROLLER);
+    expect(unrecorded.text).not.toContain(LINK);
+    expect(unrecorded.text).toContain(RECORD);
+    expect(unrecorded.text).toContain('GDPR Art. 7(1)');
+    expect(unrecorded.text).toContain('All good.');
+    output = [];
+    expect((await run(app({ development: true }))).text).not.toContain('consent');
+  });
+
   it('warns about production settings that only fit one instance', async () => {
     const { text } = await run(app({ gallery: true }));
     expect(text).toContain('! The state gallery is on.');

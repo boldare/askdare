@@ -35,6 +35,7 @@ export type {
   AdminTurnRecord,
   AdminWriteOptions,
 } from './admin/port';
+export type { BotConsent } from './bot/consent';
 export type {
   AttachmentConfig,
   BotContext,

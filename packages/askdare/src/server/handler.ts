@@ -8,7 +8,13 @@ import {
   PDF_PAGE_TOKENS,
 } from '../attachments/files';
 import { isInside } from '../base-path';
-import { type Bot, type BotContext, DEFAULT_LOOK_NAME, offersForms } from '../bot/define-bot';
+import {
+  type Bot,
+  type BotContext,
+  DEFAULT_LOOK_NAME,
+  offersForms,
+  widgetTexts,
+} from '../bot/define-bot';
 import { checksInput, checksOutput } from '../bot/guardrails';
 import { assignVersion, instructionsFor } from '../bot/versions';
 import { type FormOrigin, itemHistory } from '../conversations/history';
@@ -50,8 +56,11 @@ import type { TurnEventLog } from '../resume/turn-log';
 import { HUMAN_TOKEN_MAX_LENGTH } from '../security/human-verifier';
 import type { IdentityFailure, IdentityVerifier, VerifiedIdentity } from '../security/identity';
 import {
+  type AccessConsent,
+  type AccessGrant,
   ANSWER_ITEM_ID,
   newVisitorId,
+  type ResumeConsent,
   type ResumeGrant,
   type TokenService,
 } from '../security/tokens';
@@ -76,6 +85,8 @@ import {
   withApprovalHandles,
 } from './approvals';
 import { createAvailability, hidesOffer, settleWithin, watchAvailability } from './availability';
+import { consentGiven, requestAcceptance, requireConsent, sessionAcceptance } from './consent';
+import { consentLocale, consentTextHash } from './consent-text';
 import {
   type ConsoleLive,
   consoleLiveFor,
@@ -285,6 +296,21 @@ const sessionBody = z.object({
   identityToken: z.string().max(4096).nullable().optional(),
   /** The challenge's token, for a bot with a human check; needed unless this renews a session. */
   humanToken: z.string().max(HUMAN_TOKEN_MAX_LENGTH).optional(),
+  /** The language of the chat's texts, for a bot with `consent` (ADR-0050); as `messageBody`'s. */
+  locale: z
+    .string()
+    .max(35)
+    .refine((value) => canonicalLocale(value) !== undefined)
+    .optional(),
+  /**
+   * For a bot with `consent`: `{ text }`, the hash of the text the chat showed, to agree; null to
+   * withdraw. Other bots ignore it.
+   */
+  consent: z
+    .object({ text: z.string().max(64) })
+    .strict()
+    .nullable()
+    .optional(),
 });
 
 const feedbackBody = z.object({
@@ -463,6 +489,41 @@ function messageFormChecks(bot: Bot): DoctorCheck[] {
 }
 
 /**
+ * `askdare doctor`'s warnings for a bot with `consent` (ADR-0050, decision 1): a built-in text
+ * that names no controller, and a question without a privacy link.
+ */
+function consentChecks(bot: Bot): DoctorCheck[] {
+  const consent = bot.consent;
+  if (!consent) return [];
+  const { locale } = bot.widget;
+  // The site's own text for every language, or for the one language a fixed locale shows.
+  const ownText =
+    bot.widget.texts['consent.text'] !== undefined ||
+    (locale !== 'auto' && widgetTexts(bot.widget, locale)['consent.text'] !== undefined);
+  return [
+    ...(consent.controller === undefined && !ownText
+      ? [
+          {
+            status: 'warn' as const,
+            title:
+              'The consent question names no controller: its text says "The operator of this website", which identifies nobody.',
+            fix: 'Set consent.controller to whoever processes what visitors write, such as your company, or write your own consent.text.',
+          },
+        ]
+      : []),
+    ...(consent.privacyUrl === undefined
+      ? [
+          {
+            status: 'warn' as const,
+            title: 'The consent question links no privacy policy.',
+            fix: 'Set consent.privacyUrl, or widget.disclosure.privacyUrl while the AI notice is on.',
+          },
+        ]
+      : []),
+  ];
+}
+
+/**
  * Reads the latest answer's options back from its turn's calls: those a tool defined win over
  * those the model suggested, as in a live turn (ADR-0015). None for a bot that has neither.
  */
@@ -494,6 +555,8 @@ interface OwnedConversation<Body> {
   readonly owner: { readonly visitorId: string; readonly key: string | undefined };
   /** The signed-in user, verified, while identity is on. */
   readonly identity: VerifiedIdentity | undefined;
+  /** The access token's acceptance, for a bot with `consent` (ADR-0050). */
+  readonly accepted: AccessConsent | undefined;
 }
 
 /**
@@ -956,6 +1019,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     knowledge: bot.knowledge?.index,
     approval: approvalReader(bot),
     names: settingsOf(bot).names,
+    // Otherwise "load earlier" could answer an empty page: a note alone before its turn (ADR-0050).
+    consentNotes: bot.consent !== undefined,
   });
 
   // The one function that asks `handoff.available` (ADR-0056), for every path that needs it, and
@@ -1057,6 +1122,36 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
   const keyOf = (bot: Bot, identity: VerifiedIdentity): Promise<string | undefined> =>
     config.identity?.()?.key(bot.id, identity.identity) ?? Promise.resolve(undefined);
 
+  /** `requireConsent` for a route that needs the identity key for nothing else (ADR-0050). */
+  const checkConsent = async (bot: Bot, grant: AccessGrant): Promise<void> => {
+    if (!bot.consent) return;
+    const { identity, consent } = keyed(grant);
+    requireConsent(bot, consent, identity ? await keyOf(bot, identity) : undefined);
+  };
+
+  /**
+   * A request's acceptance for a bot with `consent` (ADR-0050, decision 8). The access token's
+   * counts only while the session may use it.
+   */
+  const acceptanceOf = (
+    bot: Bot,
+    resumed: ResumeConsent | undefined,
+    accepted: AccessConsent | undefined,
+    key: string | undefined,
+  ): ResumeConsent | undefined =>
+    bot.consent
+      ? requestAcceptance(resumed, consentGiven(bot, accepted, key) ? accepted : undefined)
+      : undefined;
+
+  /** The resume grant as it was, with the acceptance whose note a form or handoff just stored. */
+  const notedResumeToken = async (
+    tokens: TokenService,
+    bot: Bot,
+    grant: ResumeGrant,
+    acceptance: ResumeConsent,
+  ): Promise<string> =>
+    (await tokens.issueResume(bot.id, { ...grant, consent: { ...acceptance, noted: true } })).token;
+
   /** Throws unless the token passes the bot's human check (ADR-0019); fails closed. */
   const checkHuman = async (
     bot: Bot,
@@ -1104,12 +1199,17 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     let identity: VerifiedIdentity | undefined;
     /** When the session being renewed passed the human check, for a bot with one. */
     let humanCheckedAt: number | undefined;
+    /** The acceptance of the session being renewed, when it is the same visitor's. */
+    let renewed: AccessConsent | undefined;
     if (body.accessToken) {
       try {
         const renewal = await tokens.verifyRenewal(body.accessToken, bot.id);
         humanCheckedAt = renewal.humanCheckedAt;
         returningVisitorId ??= renewal.visitorId;
-        if (renewal.visitorId === returningVisitorId) identity = renewal.identity;
+        if (renewal.visitorId === returningVisitorId) {
+          identity = renewal.identity;
+          renewed = renewal.consent;
+        }
       } catch {
         // Too old or forged: start a fresh visitor.
       }
@@ -1153,23 +1253,64 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       humanCheckedAt = undefined; // bots without a check issue the same tokens as before
     }
     const visitorId = returningVisitorId ?? newVisitorId();
-    const access = await tokens.issueAccess(bot.id, visitorId, identity, humanCheckedAt);
+    // What a bot with `consent` seals in the session (ADR-0050, decisions 3 and 7), compared per
+    // language, since the text differs by language.
+    const locale = consentLocale(bot, body.locale);
+    const hash = bot.consent ? consentTextHash(bot, locale) : undefined;
+    const accepted =
+      hash === undefined
+        ? undefined
+        : sessionAcceptance(bot, {
+            resumed:
+              resume?.consent && resumable
+                ? { consent: resume.consent, identityKey: resume.identityKey }
+                : undefined,
+            renewed,
+            key,
+            now: Math.floor(Date.now() / 1000),
+            given: body.consent,
+            locale,
+            hash,
+          });
+    const access = await tokens.issueAccess(bot.id, visitorId, identity, humanCheckedAt, accepted);
     // Signing in during an anonymous conversation adopts it: from now on only this user may resume
-    // it, so it doesn't stay readable on the browser after sign-out.
-    const adopted =
-      resume && resumable && key && resume.identityKey === undefined
-        ? (await tokens.issueResume(bot.id, { ...resume, identityKey: key })).token
+    // it, so it doesn't stay readable on the browser after sign-out. Withdrawing replaces the
+    // handle with one without the acceptance, so a deletion that fails can't bring it back.
+    const withdrawn = hash !== undefined && body.consent === null;
+    const adopting = key !== undefined && resume?.identityKey === undefined;
+    const reissued =
+      resume && resumable && (adopting || withdrawn)
+        ? (
+            await tokens.issueResume(bot.id, {
+              visitorId: resume.visitorId,
+              conversationId: resume.conversationId,
+              identityKey: resume.identityKey ?? key,
+              version: resume.version,
+              consent:
+                hash === undefined || withdrawn
+                  ? undefined
+                  : requestAcceptance(resume.consent, accepted),
+            })
+          ).token
         : undefined;
     return jsonResponse({
       accessToken: access.token,
       expiresAt: access.expiresAt,
       resumable,
-      ...(adopted ? { resumeToken: adopted } : {}),
+      ...(reissued ? { resumeToken: reissued } : {}),
       identified: identity !== undefined,
       // Which user's conversation this browser should show: an HMAC, it says nothing about them.
       ...(key ? { identityKey: key } : {}),
       // Why identify() was refused, for the site's developers (never set otherwise).
       ...(identityProblem ? { identityProblem } : {}),
+      ...(hash === undefined
+        ? {}
+        : {
+            consent: {
+              state: consentGiven(bot, accepted, key) ? 'given' : 'needed',
+              text: hash,
+            },
+          }),
     });
   };
 
@@ -1178,7 +1319,11 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const body = await readJson(request, messageBody);
     const bot = findBot(body.botId);
     const tokens = await config.tokens();
-    const { visitorId, identity } = keyed(await tokens.verifyAccess(bearerToken(request), bot.id));
+    const {
+      visitorId,
+      identity,
+      consent: accepted,
+    } = keyed(await tokens.verifyAccess(bearerToken(request), bot.id));
     const key = identity ? await keyOf(bot, identity) : undefined;
     let grant: ResumeGrant | undefined;
     if (body.resumeToken) {
@@ -1198,6 +1343,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         throw new AskdareError('live_chat');
       }
     }
+    // After the live check, so a tab that doesn't know of a live chat still hears of it. An answer
+    // to a card acts on a call already made, and is never refused (ADR-0050, decision 2).
+    if (!body.approval) requireConsent(bot, accepted, key);
     // An answer to a card (ADR-0038, decision 4) acts on the call the conversation stored, which
     // the sealed handle names with the hash of its arguments; nothing else comes from the request.
     let approval: { readonly call: ApprovalCall; readonly approve: boolean } | undefined;
@@ -1293,6 +1441,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       throw error;
     }
     const resumed = grant;
+    const acceptance = acceptanceOf(bot, grant?.consent, accepted, key);
     // Beside the turn, once it passed every check (ADR-0056): whether a person is offered under
     // its answer, and for `hide: true` whether the model keeps the tool. Never rejects.
     const check = hidesOffer(bot) ? watchAvailability(availability(bot, context)) : undefined;
@@ -1322,15 +1471,17 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       visitorId,
       conversationId,
       signal: request.signal,
-      issueResumeToken: async (id) =>
+      issueResumeToken: async (id, noted = false) =>
         (
           await tokens.issueResume(bot.id, {
             visitorId,
             conversationId: id,
             identityKey: key,
             version,
+            consent: acceptance && { ...acceptance, noted },
           })
         ).token,
+      consent: bot.consent ? { grant: acceptance, noted: acceptance?.noted ?? false } : undefined,
       settle: (usage, id, history) => {
         reservation
           .settle(usage, id, history)
@@ -1353,6 +1504,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
                 locale: context.locale,
                 clientIp: config.clientIp(request),
                 version,
+                consent: acceptance,
               };
               const handoff = await handoffs.forTurn(tokens, bot, visitor, id, check);
               return {
@@ -1385,8 +1537,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       // (ADR-0022); with approval tools, so a message can't close a call that an answer is running
       // (ADR-0038).
       // With live chat (ADR-0044), so a chat can't open while a turn runs, nor a turn start in one.
+      // With consent (ADR-0050), so a form or handoff storing a note can tell that an answer runs.
       lockConversation:
-        checksOutput(bot.guardrails) || approvalReader(bot) || (bot.handoff?.live && live)
+        checksOutput(bot.guardrails) ||
+        approvalReader(bot) ||
+        (bot.handoff?.live && live) ||
+        bot.consent
           ? (id) => lockTurn(bot, id, conversationId !== undefined)
           : undefined,
       onError: report,
@@ -1420,7 +1576,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       });
     }
     const tokens = await config.tokens();
-    const { visitorId } = await tokens.verifyAccess(bearerToken(request), bot.id);
+    const access = await tokens.verifyAccess(bearerToken(request), bot.id);
+    const { visitorId } = access;
+    // Before the limits: the file would go to the provider (ADR-0050, decision 2).
+    await checkConsent(bot, access);
     await config.limits.checkUpload(bot, { clientIp: config.clientIp(request), visitorId });
     const megabytes = Math.floor((allowed.maxBytes / 1_000_000) * 10) / 10;
     const bytes = await readBytes(request, allowed.maxBytes, {
@@ -1506,7 +1665,10 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       });
     }
     const tokens = await config.tokens();
-    const { visitorId } = await tokens.verifyAccess(bearerToken(request), bot.id);
+    const access = await tokens.verifyAccess(bearerToken(request), bot.id);
+    const { visitorId } = access;
+    // Before the reservation: the recording would go to the provider (ADR-0050, decision 2).
+    await checkConsent(bot, access);
     const reservation = await config.limits.beginTranscription(bot, {
       clientIp: config.clientIp(request),
       visitorId,
@@ -1559,24 +1721,32 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
 
   /**
    * Authenticates the visitor and proves they own the conversation behind the resume token, then
-   * applies the endpoint's rate limit (history reads and deletions by default).
+   * applies the endpoint's rate limit (history reads and deletions by default). With `consent`,
+   * for a route that takes something new from the visitor, a bot with `consent` refuses a session
+   * without an acceptance first (ADR-0050, decision 2).
    */
   const ownedConversation = async <Body extends z.infer<typeof conversationBody>>(
     request: Request,
     schema: z.ZodType<Body>,
     limit: (bot: Bot, visitorId: string) => Promise<void> = (bot, visitorId) =>
       config.limits.checkConversationAccess(bot, visitorId),
+    consent = false,
   ): Promise<OwnedConversation<Body>> => {
     assertSameOrigin(request);
     const body = await readJson(request, schema);
     const bot = findBot(body.botId);
     const tokens = await config.tokens();
-    const { visitorId, identity } = keyed(await tokens.verifyAccess(bearerToken(request), bot.id));
+    const {
+      visitorId,
+      identity,
+      consent: accepted,
+    } = keyed(await tokens.verifyAccess(bearerToken(request), bot.id));
     const grant = await tokens.verifyResume(body.resumeToken, bot.id);
     const key = identity ? await keyOf(bot, identity) : undefined;
     if (!sameOwner(grant, visitorId, key)) {
       throw new AskdareError('not_found');
     }
+    if (consent) requireConsent(bot, accepted, key);
     await limit(bot, visitorId);
     return {
       body,
@@ -1586,6 +1756,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       tokens,
       owner: { visitorId, key },
       identity,
+      accepted,
     };
   };
 
@@ -1700,7 +1871,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
    * history.
    */
   const resumeAnswer = async (request: Request): Promise<Response> => {
-    const { body, bot, conversationId, grant, tokens, owner } = await ownedConversation(
+    const { body, bot, conversationId, grant, tokens, owner, accepted } = await ownedConversation(
       request,
       resumeBody,
       (owner, visitorId) => config.limits.checkResume(owner, visitorId),
@@ -1734,6 +1905,9 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
       conversationId,
       identityKey: owner.key,
       version: grant.version,
+      // Never noted here: this token goes on the logged `message.end`, and whether that turn
+      // stored the note is the turn's to say (ADR-0050, decision 4).
+      consent: acceptanceOf(bot, grant.consent, accepted, owner.key),
     });
     const stream = resumeStream({
       log,
@@ -1759,8 +1933,14 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const onFeedback = config.onFeedback;
     if (!feedbackOn(bot)) throw new AskdareError('not_found');
     const tokens = await config.tokens();
-    const { visitorId, identity } = keyed(await tokens.verifyAccess(bearerToken(request), bot.id));
+    const {
+      visitorId,
+      identity,
+      consent: accepted,
+    } = keyed(await tokens.verifyAccess(bearerToken(request), bot.id));
     const key = identity ? await keyOf(bot, identity) : undefined;
+    // A rating needs the acceptance, and writes no note (ADR-0050, decision 4).
+    requireConsent(bot, accepted, key);
     const grant = await tokens.verifyFeedback(body.feedback, bot.id);
     if (!sameOwner(grant, visitorId, key)) throw new AskdareError('not_found');
     await config.limits.checkFeedback(bot, visitorId);
@@ -1808,6 +1988,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     locale: string,
     version: string,
     identity?: VerifiedIdentity,
+    consent?: ResumeConsent,
   ): HandoffVisitor => ({
     visitorId: owner.visitorId,
     key: owner.key,
@@ -1815,6 +1996,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     locale,
     clientIp: config.clientIp(request),
     version,
+    consent,
   });
 
   /**
@@ -1968,30 +2150,38 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
    * handoff limit is a state the chat shows; only this endpoint's own burst limit answers 429.
    */
   const requestHandoff = async (request: Request): Promise<Response> => {
-    const { body, bot, conversationId, grant, tokens, owner, identity } = await ownedConversation(
-      request,
-      handoffRequestSchema,
-      async (bot, visitorId) => {
-        if (!bot.handoff?.button) throw new AskdareError('not_found');
-        await config.limits.checkHandoffRequest(bot, visitorId);
-      },
-    );
+    const { body, bot, conversationId, grant, tokens, owner, identity, accepted } =
+      await ownedConversation(
+        request,
+        handoffRequestSchema,
+        async (bot, visitorId) => {
+          if (!bot.handoff?.button) throw new AskdareError('not_found');
+          await config.limits.checkHandoffRequest(bot, visitorId);
+        },
+        true,
+      );
     const info = await config.conversations.info(conversationId, request.signal);
     if (!ownsConversation(info, bot.id, grant)) throw new AskdareError('not_found');
     // The visitor's language when the chat sends it (ADR-0056): for the check, the words, the
     // form and the report.
     const locale = body.locale ?? botLocale(bot);
+    const acceptance = acceptanceOf(bot, grant.consent, accepted, owner.key);
     const result = await handoffs.fromVisitor(
       tokens,
       bot,
-      visitorOf(owner, request, locale, grant.version ?? bot.version, identity),
+      visitorOf(owner, request, locale, grant.version ?? bot.version, identity, acceptance),
       conversationId,
       request.signal,
     );
+    const resumeToken =
+      result.consentNoted && acceptance
+        ? await notedResumeToken(tokens, bot, grant, acceptance)
+        : undefined;
     return jsonResponse({
       state: result.state,
       ...(result.form ? { form: result.form } : {}),
       ...handoffWordsOf(result),
+      ...(resumeToken ? { resumeToken } : {}),
     });
   };
 
@@ -2001,11 +2191,12 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
    * is named by its field and an error key, never echoed.
    */
   const submitForm = async (request: Request): Promise<Response> => {
-    const { body, bot, conversationId, tokens, owner, grant } = await ownedConversation(
+    const { body, bot, conversationId, tokens, owner, grant, accepted } = await ownedConversation(
       request,
       formRequestSchema,
       (bot, visitorId) =>
         config.limits.checkFormSubmission(bot, { visitorId, clientIp: config.clientIp(request) }),
+      true,
     );
     const form = await tokens.verifyForm(body.form, bot.id);
     if (form.conversationId !== conversationId || !sameOwner(form, owner.visitorId, owner.key)) {
@@ -2014,6 +2205,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     const identity = keyed(await tokens.verifyAccess(bearerToken(request), bot.id)).identity;
     const info = await config.conversations.info(conversationId, request.signal);
     if (!ownsConversation(info, bot.id, grant)) throw new AskdareError('not_found');
+    const acceptance = acceptanceOf(bot, grant.consent, accepted, owner.key);
     const result = await handoffs.submit(
       tokens,
       bot,
@@ -2024,15 +2216,23 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
         form.locale,
         form.version ?? grant.version ?? bot.version,
         identity,
+        acceptance,
       ),
       form,
       body.values,
     );
     switch (result.kind) {
-      case 'sent':
-        return jsonResponse(
-          result.handoff ? { state: 'sent', handoff: result.handoff } : { state: 'sent' },
-        );
+      case 'sent': {
+        const resumeToken =
+          result.consentNoted && acceptance
+            ? await notedResumeToken(tokens, bot, grant, acceptance)
+            : undefined;
+        return jsonResponse({
+          state: 'sent',
+          ...(result.handoff ? { handoff: result.handoff } : {}),
+          ...(resumeToken ? { resumeToken } : {}),
+        });
+      }
       case 'invalid':
         return jsonResponse(
           {
@@ -2404,6 +2604,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
             : []),
           ...joinChecks(bot, placesNow(bot)?.console === true && settingsNow(bot).enabled),
           ...messageFormChecks(bot),
+          ...consentChecks(bot),
           ...(usesTransport(bot) ? transportChecks : []),
           ...checksOfNotice(bot),
           ...(offersForms(bot)
@@ -2437,6 +2638,7 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
           disclosure: bot.widget.disclosure !== false,
           marking: bot.transparency.marking,
           selfDisclosure: bot.transparency.selfDisclosure,
+          ...(bot.consent ? { consentRecord: bot.consent.record } : {}),
           ...(bot.embedPath === undefined
             ? {}
             : {

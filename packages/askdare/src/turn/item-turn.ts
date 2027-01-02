@@ -4,6 +4,7 @@ import {
   firstAfterCompaction,
   floorTooHigh,
 } from '../conversations/compaction';
+import { isConsentNote } from '../conversations/consent-notes';
 import { declinedNote, withoutDeclined } from '../conversations/declined-notes';
 import { blockedNote, withoutBlocked } from '../conversations/guard-notes';
 import { isFormValues, isVisitorMessage, storedHandoffNote } from '../conversations/handoff-notes';
@@ -134,9 +135,11 @@ export class ItemTurn {
     }
     replay.#files = read;
     // A visitor's answer to a card opens the turn with the call's output; a message, with the
-    // outputs of calls still waiting for approval, which it leaves unapproved (ADR-0038).
+    // outputs of calls still waiting for approval, which it leaves unapproved (ADR-0038), and the
+    // note of an acceptance right before it (ADR-0050).
+    const note = visitor ? request.consentNote : undefined;
     const opening = visitor
-      ? [...unapproved(request, items), visitor]
+      ? [...unapproved(request, items), ...(note ? [note] : []), visitor]
       : storedOutputs(await answer());
     replay.#items.push(...items);
     await replay.#append(opening);
@@ -282,9 +285,9 @@ function answersEarlierCall(items: readonly StoredItem[]): boolean {
 const MAX_NOTES = 8;
 
 /**
- * The items appended since the turn's last write, when every one is a handoff or form note
- * (ADR-0030, ADR-0031), the form values that follow one, or a compaction, and the version they
- * leave. Undefined when anything else landed: a visitor's message, another turn's step, or more
+ * The items appended since the turn's last write, when every one is a handoff, form or consent
+ * note (ADR-0030, ADR-0031, ADR-0050), the form values that follow a form's, or a compaction, and
+ * the version they leave. Undefined when anything else landed: a visitor's message, another turn's step, or more
  * than `MAX_NOTES`.
  * Notes are only ever appended whole and on their own, so they never split a call from its output,
  * and a compaction only when nothing was written since the turn it follows.
@@ -313,7 +316,14 @@ async function notesSince(
     const followsSent = afterSent;
     const note = storedHandoffNote(item);
     afterSent = note?.kind === 'form' && note.state === 'sent';
-    if (!note && !(followsSent && isFormValues(item)) && !isCompactionItem(item)) return undefined;
+    if (
+      !note &&
+      !(followsSent && isFormValues(item)) &&
+      !isCompactionItem(item) &&
+      !isConsentNote(item)
+    ) {
+      return undefined;
+    }
   }
   return { items, version: conflict.actual };
 }

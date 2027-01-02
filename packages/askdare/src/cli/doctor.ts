@@ -608,6 +608,14 @@ async function live(
               ),
             ]
           : []),
+        ...(bot.consentRecord === false
+          ? [
+              info(
+                "Visitors' consent isn't recorded (consent.record: false).",
+                'The question and the refusal stay, but you lose the means to show that a visitor agreed (GDPR Art. 7(1)).',
+              ),
+            ]
+          : []),
       ],
     });
   }

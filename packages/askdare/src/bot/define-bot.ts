@@ -30,6 +30,13 @@ import { HANDOFF } from '../tools/handoff';
 import { modelForms, SHOW_FORM } from '../tools/show-form';
 import { SUGGEST_REPLIES } from '../tools/suggest-replies';
 import {
+  type BotConsent,
+  consentIssues,
+  type ResolvedConsent,
+  replacedConsentText,
+  resolveConsent,
+} from './consent';
+import {
   type GuardrailOptions,
   type Guardrails,
   guardrailShape,
@@ -694,6 +701,12 @@ export interface BotDefinition extends GuardrailOptions {
    * `createChatHandler`.
    */
   readonly forms?: readonly Form[] | undefined;
+  /**
+   * Asks for the visitor's consent before the chat (ADR-0050); `true` for the defaults. Until they
+   * agree, the server refuses every message, file, dictation, form, handoff and rating. Off when
+   * absent or `false`: use it only when your site's basis for the chat is consent.
+   */
+  readonly consent?: boolean | BotConsent | undefined;
 }
 
 /** Marks a resolved bot; `Symbol.for`, so a second copy of this module recognises it too. */
@@ -749,6 +762,8 @@ export interface Bot extends BotHandle {
   /** Off when undefined. */
   readonly handoff: ResolvedHandoff | undefined;
   readonly forms: readonly Form[];
+  /** Off when undefined (ADR-0050). */
+  readonly consent: ResolvedConsent | undefined;
 }
 
 const DEFAULT_LIVE_LIMITS: Required<LiveChatLimits> = { perMinute: 10, perConversation: 200 };
@@ -1225,6 +1240,15 @@ const definitionShape = z.object({
     .object({ marking: z.boolean().optional(), selfDisclosure: z.boolean().optional() })
     .strict()
     .optional(),
+  // Checked here rather than as a union, whose failures would lose the option's path.
+  consent: z
+    .unknown()
+    .superRefine((value, context) => {
+      for (const issue of consentIssues(value, LINK)) {
+        context.addIssue({ code: 'custom', path: [...issue.path], message: issue.message });
+      }
+    })
+    .optional(),
   ...guardrailShape,
 });
 
@@ -1336,6 +1360,23 @@ const definitionSchema = definitionShape.superRefine((definition, context) => {
       code: 'custom',
       path: ['webSearch', 'when'],
       message: FALLBACK_WITHOUT_KNOWLEDGE,
+    });
+  }
+  // A version derived from the text would ask everyone again after a typo is fixed (ADR-0050).
+  const { consent } = definition;
+  const version =
+    typeof consent === 'object' && consent !== null
+      ? (consent as { readonly version?: unknown }).version
+      : undefined;
+  const replaced =
+    consent !== undefined && consent !== false && version === undefined
+      ? replacedConsentText(definition.widget?.texts)
+      : undefined;
+  if (replaced !== undefined) {
+    context.addIssue({
+      code: 'custom',
+      path: ['consent', 'version'],
+      message: `must be set, since widget.texts replaces ${replaced}: a new version is how visitors who agreed to the old text are asked again`,
     });
   }
 });
@@ -1640,6 +1681,10 @@ export function createBot(definition: BotDefinition): Bot {
     return resolved;
   };
   const theme = resolve(widget.theme, 'theme');
+  const disclosure: BotWidget['disclosure'] =
+    widget.disclosure === false
+      ? false
+      : Object.freeze({ privacyUrl: widget.disclosure?.privacyUrl });
   const looks = Object.fromEntries(
     Object.entries(widget.themes ?? {}).map(([name, entry]) => {
       const look = typeof entry === 'object' && 'theme' in entry ? entry : { theme: entry };
@@ -1729,10 +1774,7 @@ export function createBot(definition: BotDefinition): Bot {
             }),
       texts: overrides,
       textsByLocale,
-      disclosure:
-        widget.disclosure === false
-          ? false
-          : Object.freeze({ privacyUrl: widget.disclosure?.privacyUrl }),
+      disclosure,
       css: widget.css ?? '',
       theme,
       looks: Object.freeze(looks),
@@ -1745,5 +1787,6 @@ export function createBot(definition: BotDefinition): Bot {
     guardrails: resolveGuardrails(definition),
     handoff: resolveHandoff(definition),
     forms: Object.freeze([...(definition.forms ?? [])]),
+    consent: resolveConsent(definition.consent, disclosure),
   });
 }
