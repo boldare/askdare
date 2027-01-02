@@ -43,6 +43,16 @@ describe('dictionaries', () => {
     },
   );
 
+  it.each(['en', 'cs', 'de', 'es', 'fr', 'it', 'pl'])(
+    'start consent.text with {controller} as its subject and name it once in %s',
+    (locale) => {
+      // No language has to inflect the name (ADR-0050, decision 1).
+      const text = textsFor(locale)['consent.text'] ?? '';
+      expect(text.startsWith('{controller} ')).toBe(true);
+      expect(text.split('{controller}')).toHaveLength(2);
+    },
+  );
+
   it('pick Czech plural forms', () => {
     const czech = textsFor('cs');
     const count = (n: number) => pluralText(czech, 'message.attachments', n, 'cs');
