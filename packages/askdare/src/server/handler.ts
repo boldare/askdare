@@ -1019,6 +1019,8 @@ export function createRequestHandler(config: HandlerConfig): RequestHandler {
     knowledge: bot.knowledge?.index,
     approval: approvalReader(bot),
     names: settingsOf(bot).names,
+    // Otherwise "load earlier" could answer an empty page: a note alone before its turn (ADR-0050).
+    consentNotes: bot.consent !== undefined,
   });
 
   // The one function that asks `handoff.available` (ADR-0056), for every path that needs it, and

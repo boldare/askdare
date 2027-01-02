@@ -794,6 +794,44 @@ describe('the session (ADR-0050, decisions 3 and 7)', () => {
 });
 
 describe('the note and its flag (ADR-0050, decisions 4 and 8)', () => {
+  it('keeps the note with its turn in POST /history, so "load earlier" never answers an empty page', async () => {
+    const world = await setup();
+    const given = await agreed(world);
+    const first = await message(world, given.accessToken);
+    const resumeToken = tokenOf(first, 'message.end') ?? '';
+    const { conversationId } = await world.tokens.verifyResume(resumeToken, 'support');
+    // 49 more turns stored directly, past the chat's limit of 10 messages a minute: 101 items, so
+    // the newest page of 100 starts at the first message, right after the note.
+    for (let turn = 1; turn < 50; turn += 1) {
+      await world.store.append(conversationId, [
+        visitorItem({ text: `Question ${turn}` }),
+        {
+          id: newItemId(),
+          type: 'message',
+          role: 'assistant',
+          parts: [{ type: 'text', text: `Answer ${turn}` }],
+        },
+      ]);
+    }
+    const stored = (await world.store.page(conversationId, { limit: 200 })).items;
+    expect(stored).toHaveLength(101);
+    expect(stored.map(shape).slice(0, 2)).toEqual(['note', 'user']);
+
+    const response = await world.handler(
+      post('/history', { botId: 'support', resumeToken }, given.accessToken),
+    );
+    expect(response.status).toBe(200);
+    const page = (await response.json()) as {
+      messages: { role: string; text: string }[];
+      before?: string;
+    };
+    expect(page.messages).toHaveLength(100);
+    expect(page.messages[0]).toMatchObject({ role: 'user', text: 'Hello' });
+    expect(page.messages.at(-1)).toMatchObject({ role: 'assistant', text: 'Answer 49' });
+    // The note came with its turn, so no older page is left that would show nothing.
+    expect(page.before).toBeUndefined();
+  });
+
   it('stores one note per acceptance and conversation, right before the message', async () => {
     const world = await setup();
     const given = await agreed(world);
