@@ -112,6 +112,23 @@ describe('sessions', () => {
     }
     await expect(limits.checkSession(bot, { clientIp: 'nat' })).resolves.toBeUndefined();
   });
+
+  it('allows a returning visitor 12 sessions an hour, and 30 for a bot with consent (ADR-0050)', async () => {
+    const { limits } = setup();
+    const plain = createBot({ id: 'plain', model: 'm', instructions: 'x' });
+    const asking = createBot({ id: 'asking', model: 'm', instructions: 'x', consent: true });
+    for (const [subject, allowed] of [
+      [plain, 12],
+      [asking, 30],
+    ] as const) {
+      for (let index = 0; index < allowed; index += 1) {
+        await limits.checkSession(subject, { clientIp: 'ip', returningVisitorId: 'v1' });
+      }
+      await expect(
+        limits.checkSession(subject, { clientIp: 'ip', returningVisitorId: 'v1' }),
+      ).rejects.toMatchObject({ code: 'rate_limited' });
+    }
+  });
 });
 
 describe('turns', () => {

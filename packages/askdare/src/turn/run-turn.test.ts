@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { type BotDefinition, createBot } from '../bot/define-bot';
+import { consentNote, isConsentNote } from '../conversations/consent-notes';
 import { declinedNote } from '../conversations/declined-notes';
 import {
   formSentNote,
@@ -1269,5 +1270,107 @@ describe("the site's words in a turn, one at a time (ADR-0056)", () => {
     expect(
       readHandoffOutput({ output: handoffOutput('unavailable', undefined, undefined, { link }) }),
     ).toEqual({ state: 'unavailable', words: { link } });
+  });
+});
+
+describe('runTurn with the note of an acceptance (ADR-0050, decision 4)', () => {
+  const note = consentNote({
+    version: 'askdare-1',
+    at: 1_798_110_000,
+    locale: 'en',
+    text: '3f9a1c0be2d47a65',
+  });
+  const noteShape = shapes([note])[0] ?? '';
+  const bookTool = defineTool({
+    name: 'book',
+    description: 'Books a call.',
+    input: z.object({}),
+    approval: { summary: () => 'Book a call' },
+    execute: () => ({ booked: true }),
+  });
+
+  it("stores it in the opening's one append, after the outputs of a call still waiting for approval", async () => {
+    const { request, store, stored } = await setup({ tools: [bookTool] }, { consentNote: note });
+    await store.append(request.conversationId, [
+      visitorItem({ text: 'Book a call' }),
+      { id: newItemId(), type: 'call', callId: 'call_book', name: 'book', arguments: '{}' },
+    ]);
+    const append = vi.spyOn(store, 'append');
+    const { port, calls } = fakePort(request, [() => answer('Done.')]);
+
+    await runTurn(port, request);
+
+    expect(shapes(await stored())).toEqual([
+      'user: Book a call',
+      'call',
+      'call_output',
+      noteShape,
+      'user: Hi',
+      'assistant: Done.',
+    ]);
+    expect(append.mock.calls[0]?.[1].map((item) => item.type)).toEqual([
+      'call_output',
+      'message',
+      'message',
+    ]);
+    expect(shapes(calls[0]?.items ?? []).slice(-2)).toEqual([noteShape, 'user: Hi']);
+  });
+
+  it("sends it right before the visitor's message in a provider store's first request", async () => {
+    const { request, store } = await setup({}, { consentNote: note });
+    vi.spyOn(store, 'context').mockResolvedValue({
+      kind: 'provider',
+      provider: 'fake',
+      ref: 'conv_fake',
+      version: 0,
+    });
+    const { port, calls } = fakePort(request, [() => answer('Hello!')]);
+
+    await runTurn(port, request);
+
+    expect(shapes(calls[0]?.items ?? [])).toEqual([noteShape, 'user: Hi']);
+  });
+
+  it('never goes with an answer to a card', async () => {
+    const { request, store, stored } = await setup(
+      { tools: [bookTool] },
+      {
+        consentNote: note,
+        text: '',
+        approval: { callId: 'call_book', name: 'book', arguments: '{}', approve: true },
+      },
+    );
+    await store.append(request.conversationId, [
+      visitorItem({ text: 'Book a call' }),
+      { id: newItemId(), type: 'call', callId: 'call_book', name: 'book', arguments: '{}' },
+    ]);
+    const { port, calls } = fakePort(request, [() => answer('Booked.')]);
+
+    await runTurn(port, request);
+
+    expect((await stored()).some(isConsentNote)).toBe(false);
+    expect(calls.flatMap((call) => call.items).some(isConsentNote)).toBe(false);
+  });
+
+  it('reads a consent note that a form stored during a step into its window', async () => {
+    const { request, store, stored } = await setup({ tools: [weatherTool(() => ({ tempC: 12 }))] });
+    const { port, calls } = fakePort(request, [
+      async () => {
+        await store.append(request.conversationId, [note]);
+        return calling(oslo);
+      },
+      () => answer('It is 12°C in Oslo.'),
+    ]);
+
+    await runTurn(port, request);
+
+    expect(shapes(await stored())).toEqual([
+      'user: Hi',
+      noteShape,
+      'call',
+      'call_output',
+      'assistant: It is 12°C in Oslo.',
+    ]);
+    expect(shapes(calls[1]?.items ?? []).slice(0, 2)).toEqual(['user: Hi', noteShape]);
   });
 });
