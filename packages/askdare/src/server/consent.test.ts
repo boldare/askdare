@@ -136,6 +136,8 @@ interface World {
   failing: number;
   /** The next model calls that call `book` instead of answering. */
   booking: number;
+  /** The next model calls that ask for a person instead of answering. */
+  handingOff: number;
   /** Runs in `onLead` and `onHandoff`, before they record the report. */
   onHook: () => Promise<void>;
 }
@@ -178,6 +180,7 @@ async function setup(
     pending: [],
     failing: 0,
     booking: 0,
+    handingOff: 0,
     onHook: async () => {},
   };
   const port = (request: TurnRequest): TurnPort<Step> => ({
@@ -190,6 +193,10 @@ async function setup(
       if (world.failing > 0) {
         world.failing -= 1;
         throw new Error('The provider failed.');
+      }
+      if (world.handingOff > 0) {
+        world.handingOff -= 1;
+        return calling({ callId: 'call_person', name: 'handoff', arguments: '{}' });
       }
       if (world.booking > 0) {
         world.booking -= 1;
@@ -1120,6 +1127,11 @@ describe('the reports (ADR-0050, decision 5)', () => {
       locale: 'en',
       text: accepted?.text,
     });
+    // The model's request for a person carries the turn's.
+    world.handingOff = 1;
+    await message(world, given.accessToken);
+    expect(world.handoffs[0]?.trigger).toBe('model');
+    expect(world.handoffs[0]?.consent).toEqual(world.transcripts[0]?.consent);
 
     for (const definition of [{ consent: { record: false } }, { consent: undefined }]) {
       const other = await setup(definition);
@@ -1137,6 +1149,26 @@ describe('the reports (ADR-0050, decision 5)', () => {
       await other.handler(post('/handoff', { botId: 'support', resumeToken }, renewed.accessToken));
       expect(other.handoffs[0]).toBeDefined();
       expect(other.handoffs[0]).not.toHaveProperty('consent');
+      const { visitorId, conversationId } = await other.tokens.verifyResume(resumeToken, 'support');
+      const form = await other.tokens.issueForm('support', {
+        visitorId,
+        conversationId,
+        callId: 'call_lead',
+        form: 'lead',
+        purpose: 'lead',
+        locale: 'en',
+      });
+      const sent = await other.handler(
+        post(
+          '/forms',
+          { botId: 'support', resumeToken, form: form.token, values: { email: 'a@b.co' } },
+          renewed.accessToken,
+        ),
+      );
+      expect(sent.status).toBe(200);
+      await Promise.all(other.pending);
+      expect(other.leads[0]).toBeDefined();
+      expect(other.leads[0]).not.toHaveProperty('consent');
     }
   });
 });
