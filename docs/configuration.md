@@ -73,7 +73,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 
 ## `defineBot`
 
-`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotModel`, `ReasoningEffort`, `Verbosity`, `BotContext`, `BotVersion`, `BotExperiment`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits`, `HandoffAvailabilityContext`, `HandoffUnavailable`, `HandoffLink`, `LiveChatConfig`, `LiveChatLimits`, `LiveJoin`, `LiveWholeConversation` and `MessageTimes`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
+`defineBot(definition: BotDefinition): Bot`. The types of every field are exported from `@boldare/askdare`: `BotDefinition`, `BotModel`, `ReasoningEffort`, `Verbosity`, `BotContext`, `BotVersion`, `BotExperiment`, `BotLimits`, `BotSecurity`, `KnowledgeConfig`, `AttachmentConfig`, `VoiceConfig`, `WidgetConfig`, `HandoffConfig`, `HandoffLimits`, `HandoffAvailabilityContext`, `HandoffUnavailable`, `HandoffLink`, `LiveChatConfig`, `LiveChatLimits`, `LiveJoin`, `LiveWholeConversation`, `MessageTimes` and `BotConsent`. `defineForm` and its types come from there too ([Forms and leads](forms.md#the-form)).
 
 | Field | Type | Default | Rules |
 | --- | --- | --- | --- |
@@ -101,6 +101,7 @@ export const { GET, POST, DELETE } = createChatHandler({
 | `embedPath` | `string` | off: askdare's own page | A page of this app to show in the widget's iframe instead of askdare's, such as `/askdare/support`. A path of the app, outside the chat route, without a query, a fragment or `.`/`..` segments. See [Your own page in the iframe](#your-own-page-in-the-iframe). |
 | `limits` | `BotLimits` | see [Limits](#limits) | Rates and budgets. |
 | `transparency` | `BotTransparency` | both on | `{ marking, selfDisclosure }`: answers marked as AI-generated, and a bot that says it is an AI when asked. See [Transparency](#transparency). |
+| `consent` | `boolean \| BotConsent` | off | Asks for the visitor's consent before the chat, and the server refuses what they send until they agree: `controller`, `privacyUrl`, `version`, `when`, `askAgain` and `record`. `true` takes the defaults. Only for a site whose basis for the chat is consent. See [Consent before the chat](consent.md). |
 | `widget` | `WidgetConfig` | see [Widget](#widget) | Texts, language and look. |
 
 ### Transparency
@@ -351,7 +352,7 @@ A few limits are fixed:
 
 | What | Limit |
 | --- | --- |
-| Session renewals by a returning visitor | 12 per visitor per hour |
+| Session renewals by a returning visitor | 12 per visitor per hour, 30 for a bot with [`consent`](consent.md#signed-in-visitors) |
 | History reads and deletions | 20 per visitor per minute |
 | Resumed answers (`POST /resume`) | 30 per visitor per minute |
 | Dictations transcribing at once | 2 per client IP and 10 per bot |

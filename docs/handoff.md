@@ -462,6 +462,7 @@ If either throws, the visitor sees the request as failed (or saved), though the 
 | `transcript` | `{ role, text }[]` | The visible messages of the conversation's latest history page, oldest first, with `content: 'transcript'` only: at most 50 messages and 64 KB, the oldest cut first. The same text the chat shows, after output checks. |
 | `live` | `{ url?: string }` | Set only in an app with `admin.console.live`, for a bot the console answers, when the request opens a live chat. The chat may still fail to open. `url` is `admin.console.live.url`. A bot with `answerIn: 'channel'` gets no `live`. See [In the admin console](#in-the-admin-console). |
 | `missedId` | `string` | Only on a message left [after a live chat nobody joined](#after-a-live-chat-nobody-joined): the `id` of that chat's request, so the team can put the two together. The message's own `id` differs. |
+| `consent` | `{ version, at, locale, text }` | The visitor's acceptance that covers the request, for a bot with [`consent`](consent.md) and `record`: the text's version, when they agreed in epoch milliseconds, the language and the text's hash. Absent otherwise. `webhookHandoff()` sends it with the rest of the report. |
 
 What `content` adds:
 

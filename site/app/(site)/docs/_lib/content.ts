@@ -72,7 +72,10 @@ export const NAV: readonly { readonly title: string; readonly pages: readonly st
     title: 'Quality and insight',
     pages: ['admin', 'eval', 'prompt-versions', 'feedback', 'observability', 'events'],
   },
-  { title: 'Legal and accessibility', pages: ['privacy', 'compliance', 'accessibility'] },
+  {
+    title: 'Legal and accessibility',
+    pages: ['privacy', 'consent', 'compliance', 'accessibility'],
+  },
   { title: 'Reference', pages: ['protocol', 'migrating-from-openai-assistant', 'adr'] },
 ];
 

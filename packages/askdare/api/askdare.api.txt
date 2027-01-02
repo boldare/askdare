@@ -20,7 +20,7 @@ export declare function EmbedRoot({ config, toolRenderers, children }: EmbedRoot
 export type { EmbedChatConfig, EmbedRootProps };
 
 // ==== index.d.ts ====
-import { AdminDashboard, AdminDashboardHandler, AdminDashboardRequest, AdminRole, AttachmentConfig, BotContext, BotDefinition, BotExperiment, BotHandle, BotLimits, BotSecurity, BotTransparency, BotVersion, ColorScheme, Form, FormDefinition, FormField, FormFieldType, FormText, GuardContext, GuardHook, GuardVerdict, GuardrailOptions, HandoffAvailabilityContext, HandoffConfig, HandoffLimits, HandoffLink, HandoffUnavailable, HumanChallenge, HumanCheckContext, HumanVerifier, Jsonified, KnowledgeConfig, LiveChatConfig, LiveChatLimits, LiveJoin, LiveWholeConversation, LoadedTool, MessageTimes, ModelProvider, ModerationConfig, PresetName, RemoteCallLimits, ThemeDefinition, ThemeTokens, ThemeVariants, Tool, ToolApproval, ToolCheck, ToolContext, ToolDefinition, ToolKind, ToolLoadContext, VoiceConfig, WebSearchConfig, WebSearchLimits, WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider } from "./model-provider.js";
+import { AdminDashboard, AdminDashboardHandler, AdminDashboardRequest, AdminRole, AttachmentConfig, BotConsent, BotContext, BotDefinition, BotExperiment, BotHandle, BotLimits, BotSecurity, BotTransparency, BotVersion, ColorScheme, Form, FormDefinition, FormField, FormFieldType, FormText, GuardContext, GuardHook, GuardVerdict, GuardrailOptions, HandoffAvailabilityContext, HandoffConfig, HandoffLimits, HandoffLink, HandoffUnavailable, HumanChallenge, HumanCheckContext, HumanVerifier, Jsonified, KnowledgeConfig, LiveChatConfig, LiveChatLimits, LiveJoin, LiveWholeConversation, LoadedTool, MessageTimes, ModelProvider, ModerationConfig, PresetName, RemoteCallLimits, ThemeDefinition, ThemeTokens, ThemeVariants, Tool, ToolApproval, ToolCheck, ToolContext, ToolDefinition, ToolKind, ToolLoadContext, VoiceConfig, WebSearchConfig, WebSearchLimits, WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider } from "./model-provider.js";
 import { AdapterDiagnoseRequest, AdminBotDayRow, AdminCheckOutcome, AdminConversationQuery, AdminConversationSummary, AdminCountEvent, AdminDayRow, AdminDays, AdminHandoffCounts, AdminHandoffState, AdminLiveChat, AdminLiveChats, AdminLiveSettings, AdminLiveSettingsChange, AdminLiveSettingsPut, AdminLiveSettingsRecord, AdminPage, AdminRange, AdminRatingQuery, AdminRatingRecord, AdminRecordKey, AdminSource, AdminStore, AdminStoredRating, AdminSweepOptions, AdminTranscriptCitation, AdminTranscriptRecord, AdminTurnRecord, AdminWriteOptions, BotModel, CompactionModel, ConversationContext, ConversationInfo, ConversationOwner, ConversationPage, ConversationStore, ConversationStoreCheck, CounterHit, ERROR_CODES, Embedder, Embeddings, ErrorCode, FileStore, FileStoreCheck, ImportedConversation, KnowledgeCallOptions, KnowledgeCheck, KnowledgeChunk, KnowledgeDocument, KnowledgeIndex, ModelAdapter, ModelCall, ModelCapabilities, ModelEvent, ModelFailure, Passage, PositionedItem, RateLimitStore, ReasoningEffort, SearchOptions, StoredCitation, StoredFile, StoredFileInput, StoredItem, StoredPart, SyncReport, TurnEvent, TurnEventLog, Verbosity, VersionConflictError, VisitorIdentity } from "./turn-log.js";
 import { z } from "zod";
 /**
@@ -210,10 +210,24 @@ interface HttpToolDefinition<Input extends z.ZodObject, Body = unknown, Output =
  * counts against `limits.remoteCalls`.
  */
 export declare function httpTool<Input extends z.ZodObject, Body = unknown, Output = Body, Ui = never, const Name extends string = string>(definition: HttpToolDefinition<Input, Body, Output, Ui, Name>): Tool<Name, Ui>;
-export { type AdapterDiagnoseRequest, type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminLiveChat, type AdminLiveChats, type AdminLiveSettings, type AdminLiveSettingsChange, type AdminLiveSettingsPut, type AdminLiveSettingsRecord, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HandoffLink, type HandoffUnavailable, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type ImportedConversation, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LiveJoin, type LiveWholeConversation, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type MessageTimes, type ModelAdapter, type ModelCall, type ModelCapabilities, type ModelEvent, type ModelFailure, type ModelProvider, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider };
+export { type AdapterDiagnoseRequest, type AdminBotDayRow, type AdminCheckOutcome, type AdminConversationQuery, type AdminConversationSummary, type AdminCountEvent, type AdminDashboard, type AdminDashboardHandler, type AdminDashboardRequest, type AdminDayRow, type AdminDays, type AdminHandoffCounts, type AdminHandoffState, type AdminLiveChat, type AdminLiveChats, type AdminLiveSettings, type AdminLiveSettingsChange, type AdminLiveSettingsPut, type AdminLiveSettingsRecord, type AdminPage, type AdminRange, type AdminRatingQuery, type AdminRatingRecord, type AdminRecordKey, type AdminRole, type AdminSource, type AdminStore, type AdminStoredRating, type AdminSweepOptions, type AdminTranscriptCitation, type AdminTranscriptRecord, type AdminTurnRecord, type AdminWriteOptions, type AttachmentConfig, type BotConsent, type BotContext, type BotDefinition, type BotExperiment, type BotHandle, type BotLimits, type BotModel, type BotSecurity, type BotTransparency, type BotVersion, type ColorScheme, type CompactionModel, type ConversationContext, type ConversationInfo, type ConversationOwner, type ConversationPage, type ConversationStore, type ConversationStoreCheck, type CounterHit, ERROR_CODES, type Embedder, type Embeddings, type ErrorCode, type FileStore, type FileStoreCheck, type Form, type FormDefinition, type FormField, type FormFieldType, type FormText, type GuardContext, type GuardHook, type GuardVerdict, type GuardrailOptions, type HandoffAvailabilityContext, type HandoffConfig, type HandoffLimits, type HandoffLink, type HandoffUnavailable, type HttpToolDefinition, type HttpToolMethod, type HttpToolQueryValue, type HumanChallenge, type HumanCheckContext, type HumanVerifier, type ImportedConversation, type KnowledgeCallOptions, type KnowledgeCheck, type KnowledgeChunk, type KnowledgeConfig, type KnowledgeDocument, type KnowledgeIndex, type LiveChatConfig, type LiveChatLimits, type LiveJoin, type LiveWholeConversation, type LoadedTool, type MemoryTurnLog, type MemoryTurnLogOptions, type MessageTimes, type ModelAdapter, type ModelCall, type ModelCapabilities, type ModelEvent, type ModelFailure, type ModelProvider, type ModerationConfig, type OpenAIEmbedderOptions, type Passage, type PositionedItem, type PresetName, type RateLimitStore, type ReasoningEffort, type RemoteCallLimits, type SearchOptions, type StoredCitation, type StoredFile, type StoredFileInput, type StoredItem, type StoredPart, type SyncReport, type ThemeDefinition, type ThemeTokens, type ThemeVariants, type Tool, type ToolApproval, type ToolCheck, type ToolContext, type ToolDefinition, type ToolKind, type ToolLoadContext, type TurnEvent, type TurnEventLog, type TurnstileOptions, type Verbosity, VersionConflictError, type VisitorIdentity, type VoiceConfig, type WebSearchConfig, type WebSearchLimits, type WidgetConfig, defineBot, defineForm, defineTheme, defineTool, modelProvider };
 
 // ==== live.d.ts ====
 import { VisitorIdentity } from "./turn-log.js";
+/**
+ * A visitor's acceptance of the bot's consent text, as the transcript, lead and handoff reports
+ * carry it (ADR-0050, decision 5): never a name, an address or content.
+ */
+export interface ChatConsentRecord {
+  /** The text's version: `consent.version`, or the built-in texts' own, which starts with `askdare-`. */
+  readonly version: string;
+  /** When the visitor agreed, in epoch milliseconds. */
+  readonly at: number;
+  /** The language of the text they were shown. */
+  readonly locale: string;
+  /** The first 16 hex digits of a SHA-256 of that text, which tells which text they saw. */
+  readonly text: string;
+}
 /** One visible message of the conversation, in a report with `content: 'transcript'`. */
 export interface ChatHandoffMessage {
   readonly role: "user" | "assistant";
@@ -276,6 +290,11 @@ export interface ChatHandoffReport {
    * chat's request. The message's own `id` differs.
    */
   readonly missedId?: string | undefined;
+  /**
+   * The visitor's acceptance that covers this request, for a bot with `consent` and `record`
+   * (ADR-0050). Absent otherwise.
+   */
+  readonly consent?: ChatConsentRecord | undefined;
 }
 /** One finding of a handoff transport's `diagnose()`, shown by `askdare doctor`. Never contains secrets. */
 export interface HandoffCheck {
@@ -484,6 +503,44 @@ export interface AdminDashboard {
   readonly roles?: Readonly<Record<string, AdminRole>> | undefined;
 }
 /**
+ * Consent before the chat (ADR-0050). Off by default: without it, nothing changes. The server
+ * refuses what a visitor sends until they agreed, and records the acceptance in the conversation.
+ * This is not legal advice: consent is the right basis only for a site that chose it.
+ */
+export interface BotConsent {
+  /**
+   * Who processes what the visitor writes, named once in the built-in text as its subject, such as
+   * `Acme Ltd.`: 1 to 100 characters, trimmed. Without it, the text says "The operator of this
+   * website", and `askdare doctor` warns.
+   */
+  readonly controller?: string | undefined;
+  /**
+   * The link to your privacy policy under the question: an https URL or a path on your app.
+   * Default: `widget.disclosure.privacyUrl`, while the AI notice is on.
+   */
+  readonly privacyUrl?: string | undefined;
+  /**
+   * The name of your own text's version, such as `2026-12`: 1 to 32 letters, digits, `.`, `_` or
+   * `-`, starting with a letter or digit, and never starting with `askdare-`. Required once
+   * `widget.texts` replaces `consent.title`, `consent.text` or `consent.accept`. Default: the
+   * built-in texts' own version.
+   */
+  readonly version?: string | undefined;
+  /** When the chat asks: `'first-message'`, before anything the visitor sends. The default. */
+  readonly when?: "first-message" | undefined;
+  /**
+   * Asks again a visitor who agreed to another version, at their next message or form. With
+   * `false`, any earlier version counts, and only new visitors see a new text. Default `true`.
+   */
+  readonly askAgain?: boolean | undefined;
+  /**
+   * Records each acceptance once per conversation as a note without content, and puts it in the
+   * transcript, lead and handoff reports. `false` keeps the question and the refusal, and loses
+   * the means to show that a visitor agreed (GDPR Art. 7(1)). Default `true`.
+   */
+  readonly record?: boolean | undefined;
+}
+/**
  * A text the visitor reads: one string for every language, or a map by BCP 47 tag
  * (`{ en: 'Name', pl: 'Imię' }`), as the bot's `texts` are (ADR-0031).
  */
@@ -672,6 +729,15 @@ declare const EN: {
   readonly "microphone.failed": "The microphone could not be started.";
   readonly "disclosure.text": "You’re chatting with an AI assistant. It can make mistakes.";
   readonly "disclosure.privacy": "Privacy policy";
+  readonly "consent.title": "Before we start";
+  readonly "consent.text": "{controller} uses an AI assistant to answer you. For this, what you write or send here is processed, also by the provider of the AI, and the conversation is stored. Do you agree? You can withdraw your consent at any time below the message field.";
+  readonly "consent.accept": "I agree";
+  readonly "consent.decline": "No, thanks";
+  readonly "consent.declined": "Without your consent, this chat can’t answer you.";
+  readonly "consent.back": "Back to the question";
+  readonly "consent.withdraw": "Withdraw consent and delete this chat";
+  readonly "consent.withdrawFailed": "The chat couldn’t be deleted. Please try again.";
+  readonly "consent.operator": "The operator of this website";
   readonly "launcher.label": "Ask us";
   readonly "launcher.open": "Open chat";
   readonly "launcher.close": "Close chat";
@@ -700,6 +766,7 @@ declare const EN: {
   readonly "error.upstream_error": "The assistant is temporarily unavailable. Please try again.";
   readonly "error.bot_unavailable": "The assistant is currently unavailable.";
   readonly "error.timeout": "The assistant took too long to respond. Please try again.";
+  readonly "error.consent_required": "This chat needs your consent first.";
   readonly "error.conversationTooLong": "This conversation is too long. Please start a new one.";
   readonly "error.conversationGone": "This conversation is no longer available.";
   readonly "error.messageLength": "Messages can be up to {max} characters.";
@@ -1626,6 +1693,12 @@ export interface BotDefinition extends GuardrailOptions {
    * `createChatHandler`.
    */
   readonly forms?: readonly Form[] | undefined;
+  /**
+   * Asks for the visitor's consent before the chat (ADR-0050); `true` for the defaults. Until they
+   * agree, the server refuses every message, file, dictation, form, handoff and rating. Off when
+   * absent or `false`: use it only when your site's basis for the chat is consent.
+   */
+  readonly consent?: boolean | BotConsent | undefined;
 }
 /**
  * What `defineBot` returns. Pass it to `createChatHandler`, `getChatConfig` and `getEmbedConfig`;
@@ -1668,7 +1741,7 @@ export {};
 import { AdminStore, BotModel, ChatCompactionReport, ChatForm, ChatTokenUsage, ChatToolCallReport, ChatUsageReport, ConversationStore, ErrorCode, FileStore, KnowledgeIndex, MessageEndReason, RateLimitStore, TurnEventLog, VisitorIdentity } from "./turn-log.js";
 import { AdminDashboard, AdminRole, BotHandle, MessageTimes, ModelProvider, PresetName, ResolvedTimes, ThemeVariants } from "./model-provider.js";
 import "zod";
-import { ChatHandoffMessage, ChatHandoffReport, HandoffCheck, HandoffTransport, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent } from "./live.js";
+import { ChatConsentRecord, ChatHandoffMessage, ChatHandoffReport, HandoffCheck, HandoffTransport, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent } from "./live.js";
 /** What a visitor may attach, as the bot allows it. */
 interface ChatAttachments {
   readonly images: boolean;
@@ -1771,6 +1844,16 @@ interface ChatConfig {
    */
   readonly liveJoin?: {
     readonly checkSeconds?: number;
+  };
+  /**
+   * Present for a bot that asks for consent before the chat (ADR-0050): when the chat asks, the
+   * hash of the text it shows (`consent.*` in `widget.texts`, the controller filled in), which
+   * `POST /session` takes back as the visitor's acceptance, and the privacy link under the question.
+   */
+  readonly consent?: {
+    readonly when: "first-message";
+    readonly text: string;
+    readonly privacyUrl?: string;
   };
   /**
    * Every look of a bot with several, `default` included, by name (ADR-0041). Absent for a bot
@@ -1920,6 +2003,11 @@ interface ChatLeadReport {
      */
     readonly missedId?: string | undefined;
   };
+  /**
+   * The visitor's acceptance that covers this form, for a bot with `consent` and `record`
+   * (ADR-0050). Absent otherwise.
+   */
+  readonly consent?: ChatConsentRecord | undefined;
 }
 /** The email `emailHandoff` asks your `send` function to deliver: plain text only. */
 interface HandoffEmail {
@@ -2164,6 +2252,11 @@ interface ChatTranscriptReport {
   readonly check?: "allowed" | "replaced" | "withheld" | undefined;
   /** Why the answer ended. */
   readonly reason: MessageEndReason;
+  /**
+   * The visitor's acceptance that covers this turn, for a bot with `consent` and `record`
+   * (ADR-0050). Absent otherwise.
+   */
+  readonly consent?: ChatConsentRecord | undefined;
 }
 /** A live chat setting the console can change (ADR-0057). */
 type ChatConsoleLiveSetting = "enabled" | "answerIn" | "waitMinutes" | "idleMinutes" | "names" | "message";
@@ -2683,7 +2776,7 @@ export declare function embedPageHeaders(options: {
   readonly bots: readonly BotHandle[];
   readonly bot: string;
 }): EmbedPageHeader[];
-export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatConsoleAction, ChatConsoleLiveSetting, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleLiveOptions, ChatHandlerAdminConsoleLiveSettingsOptions, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFallback, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlerServicesOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, ImportOnReturnOptions, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent, MessageTimes, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
+export type { ChatAttachments, ChatCompactionReport, ChatConfig, ChatConfigOptions, ChatConsentRecord, ChatConsoleAction, ChatConsoleLiveSetting, ChatErrorReport, ChatFeedbackReport, ChatHandlerAdminConsoleLiveOptions, ChatHandlerAdminConsoleLiveSettingsOptions, ChatHandlerAdminConsoleOptions, ChatHandlerAdminOptions, ChatHandlerAdminUser, ChatHandlerFallback, ChatHandlerFilesOptions, ChatHandlerLimitsOptions, ChatHandlerOptions, ChatHandlerResumeOptions, ChatHandlerServicesOptions, ChatHandlers, ChatHandoffMessage, ChatHandoffReport, ChatHumanCheck, ChatLeadReport, ChatLook, ChatStyles, ChatSweepOptions, ChatSweepResult, ChatTokenUsage, ChatToolCallReport, ChatTranscriptCitation, ChatTranscriptReport, ChatUsageReport, ChatWidget, EmailHandoffOptions, EmbedChatConfig, EmbedConfigOptions, EmbedPageHeader, EmbedSearchParams, EvalCase, EvalExpect, EvalFile, EvalOptions, HandoffCheck, HandoffEmail, HandoffTransport, ImportOnReturnOptions, LiveChannel, LiveEarlierConversation, LiveEarlierMessage, LiveEndReason, LiveEvent, MessageTimes, ModelProvider, OpenAIConversationsOptions, OpenAIProviderOptions, OpenRouterModel, OpenRouterOptions, OpenRouterRouting, RouteHandler, TrustProxy, WebhookHandoffOptions };
 
 // ==== react.d.ts ====
 import { ChatAttachments, ChatConfig, ChatForm, ChatFormField, ChatFormOption, ChatHumanCheck, ChatLook, ChatStyles, ChatWidget, FormFieldErrors, FormFieldType, FormPurpose, Link, LinkProps, PresetName, ThemeVariants, ToolRendererProps, ToolRenderers, ToolResults, ToolResultsProps } from "./tool-results.js";
@@ -2762,8 +2855,10 @@ export declare function DefaultChat({ className, colorScheme, theme, ...panel }:
  * `live_chat` (409): the live chat's state doesn't allow the request (ADR-0044). On
  * `POST /messages`, a person is asked or writing, so the bot doesn't answer and the message goes
  * through `POST /live`; on `POST /live` with `text`, the live chat has ended.
+ * `consent_required` (403): the bot asks for consent before the chat, and the session carries no
+ * acceptance the server takes (ADR-0050). The visitor agrees through `POST /session` first.
  */
-declare const ERROR_CODES: readonly ["invalid_input", "unauthorized", "session_expired", "not_found", "rate_limited", "budget_exceeded", "bot_unavailable", "content_blocked", "timeout", "upstream_error", "internal_error", "live_chat"];
+declare const ERROR_CODES: readonly ["invalid_input", "unauthorized", "session_expired", "not_found", "rate_limited", "budget_exceeded", "bot_unavailable", "content_blocked", "timeout", "upstream_error", "internal_error", "live_chat", "consent_required"];
 type ErrorCode = (typeof ERROR_CODES)[number];
 /** What the client needs to rate one answer (ADR-0012). */
 interface FeedbackHandle {
@@ -3108,6 +3203,15 @@ declare const EN: {
   readonly "microphone.failed": "The microphone could not be started.";
   readonly "disclosure.text": "You’re chatting with an AI assistant. It can make mistakes.";
   readonly "disclosure.privacy": "Privacy policy";
+  readonly "consent.title": "Before we start";
+  readonly "consent.text": "{controller} uses an AI assistant to answer you. For this, what you write or send here is processed, also by the provider of the AI, and the conversation is stored. Do you agree? You can withdraw your consent at any time below the message field.";
+  readonly "consent.accept": "I agree";
+  readonly "consent.decline": "No, thanks";
+  readonly "consent.declined": "Without your consent, this chat can’t answer you.";
+  readonly "consent.back": "Back to the question";
+  readonly "consent.withdraw": "Withdraw consent and delete this chat";
+  readonly "consent.withdrawFailed": "The chat couldn’t be deleted. Please try again.";
+  readonly "consent.operator": "The operator of this website";
   readonly "launcher.label": "Ask us";
   readonly "launcher.open": "Open chat";
   readonly "launcher.close": "Close chat";
@@ -3136,6 +3240,7 @@ declare const EN: {
   readonly "error.upstream_error": "The assistant is temporarily unavailable. Please try again.";
   readonly "error.bot_unavailable": "The assistant is currently unavailable.";
   readonly "error.timeout": "The assistant took too long to respond. Please try again.";
+  readonly "error.consent_required": "This chat needs your consent first.";
   readonly "error.conversationTooLong": "This conversation is too long. Please start a new one.";
   readonly "error.conversationGone": "This conversation is no longer available.";
   readonly "error.messageLength": "Messages can be up to {max} characters.";
@@ -4059,6 +4164,16 @@ export interface ChatConfig {
     readonly checkSeconds?: number;
   };
   /**
+   * Present for a bot that asks for consent before the chat (ADR-0050): when the chat asks, the
+   * hash of the text it shows (`consent.*` in `widget.texts`, the controller filled in), which
+   * `POST /session` takes back as the visitor's acceptance, and the privacy link under the question.
+   */
+  readonly consent?: {
+    readonly when: "first-message";
+    readonly text: string;
+    readonly privacyUrl?: string;
+  };
+  /**
    * Every look of a bot with several, `default` included, by name (ADR-0041). Absent for a bot
    * with one look.
    */
@@ -4414,8 +4529,10 @@ export interface ChatForm {
  * `live_chat` (409): the live chat's state doesn't allow the request (ADR-0044). On
  * `POST /messages`, a person is asked or writing, so the bot doesn't answer and the message goes
  * through `POST /live`; on `POST /live` with `text`, the live chat has ended.
+ * `consent_required` (403): the bot asks for consent before the chat, and the session carries no
+ * acceptance the server takes (ADR-0050). The visitor agrees through `POST /session` first.
  */
-export declare const ERROR_CODES: readonly ["invalid_input", "unauthorized", "session_expired", "not_found", "rate_limited", "budget_exceeded", "bot_unavailable", "content_blocked", "timeout", "upstream_error", "internal_error", "live_chat"];
+export declare const ERROR_CODES: readonly ["invalid_input", "unauthorized", "session_expired", "not_found", "rate_limited", "budget_exceeded", "bot_unavailable", "content_blocked", "timeout", "upstream_error", "internal_error", "live_chat", "consent_required"];
 export type ErrorCode = (typeof ERROR_CODES)[number];
 declare const MESSAGE_END_REASONS: readonly ["completed", "max_steps", "max_output_tokens", "timeout", "content_filter", "aborted"];
 export type MessageEndReason = (typeof MESSAGE_END_REASONS)[number];

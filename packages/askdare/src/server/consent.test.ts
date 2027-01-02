@@ -371,7 +371,10 @@ async function notesIn(world: World, resumeToken: string): Promise<StoredItem[]>
 /** A conversation started before the bot asked for consent, and its resume token. */
 async function olderConversation(world: World, accessToken: string): Promise<string> {
   const { visitorId } = await world.tokens.verifyAccess(accessToken, 'support');
-  const conversationId = await world.store.create({ botId: 'support', owner: ownerOf(visitorId) });
+  const conversationId = await world.store.create({
+    botId: 'support',
+    owner: ownerOf(visitorId, undefined),
+  });
   await world.store.append(conversationId, [
     visitorItem({ text: 'Hi' }),
     { id: newItemId(), type: 'message', role: 'assistant', parts: [{ type: 'text', text: 'Hi!' }] },
@@ -904,7 +907,7 @@ describe('the note and its flag (ADR-0050, decisions 4 and 8)', () => {
 
   it('asks nothing and writes no note for turns that come without the option, as the playground and eval', async () => {
     const world = await setup();
-    const owner = ownerOf(`v_${'c3'.repeat(16)}`);
+    const owner = ownerOf(`v_${'c3'.repeat(16)}`, undefined);
     const stream = streamTurn({
       gateway: world.gateway,
       conversations: world.store,
@@ -960,7 +963,7 @@ describe('forms and handoffs (ADR-0050, decisions 4 and 10)', () => {
   it('stores the note before onLead in a conversation older than the setting, and answers with a noted token', async () => {
     const world = await setup();
     const { given, grant, send, resumeToken } = await olderWithForm(world);
-    let seen: StoredItem[] = [];
+    let seen: readonly StoredItem[] = [];
     world.onHook = async () => {
       seen = (await world.store.page(grant.conversationId)).items;
     };
@@ -1063,7 +1066,7 @@ describe('forms and handoffs (ADR-0050, decisions 4 and 10)', () => {
       consent: { text: first.consent?.text },
     });
     const { conversationId } = await world.tokens.verifyResume(resumeToken, 'support');
-    let seen: StoredItem[] = [];
+    let seen: readonly StoredItem[] = [];
     world.onHook = async () => {
       seen = (await world.store.page(conversationId)).items;
     };

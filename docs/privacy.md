@@ -57,7 +57,7 @@ After the visitor's first message, the chat writes an entry to `localStorage` fo
 | Purpose | To show the visitor's ratings again after a reload |
 | Lifetime | The latest hundred ratings are kept; taking a rating back removes it. This entry isn't sent to the server. The server keeps ratings only in an admin store, if you set one |
 
-Everything else stays in memory and disappears with the page: the session token, which lasts 15 minutes, and a signed-in visitor's identity. The chat's language, set with `askdare('configure', { locale })` or `data-follow-lang`, isn't stored either: the page sets it again on every load ([Texts](texts.md)).
+Everything else stays in memory and disappears with the page: the session token, which lasts 15 minutes, and a signed-in visitor's identity. A bot with [`consent`](consent.md) stores nothing more: the visitor's acceptance travels sealed in the session token and in the conversation entry above. The chat's language, set with `askdare('configure', { locale })` or `data-follow-lang`, isn't stored either: the page sets it again on every load ([Texts](texts.md)).
 
 The chat sets no cookies. Browsers may partition or block storage in iframes from other sites; then the conversation doesn't survive a reload, and the chat still works. There is no setting to turn the conversation entry off; ratings go with `onFeedback`.
 
@@ -131,6 +131,14 @@ A bot with [handoff](handoff.md) sends each request for a person to your `onHand
 - **What the model sees:** that a form was sent, and the values of fields you marked `toModel`, which are then stored in the conversation like a message. The form's other values, and the contact details of a handoff, never reach the model or the conversation. The model's `handoff` call, with its reason and summary, is stored in the conversation like any tool call.
 - **What askdare keeps:** none of the requests or values. The conversation gets a short fixed note per handoff and per sent form, without the visitor's content. It is deleted with the conversation. With [`handoff.unavailable`](handoff.md#while-nobody-is-available), the note of a handoff that found nobody available, and the model's `handoff` result, also hold your `message` and `link`. They are stored in the conversation, sent to the model provider with it, and deleted with it. Don't put personal data in them. With [`afterMissed`](handoff.md#after-a-live-chat-nobody-joined), the same words are stored after a live chat nobody joined, beside a line with that chat's handoff ID, its reason and its trigger. The limits count handoffs and forms per visitor and per IP address, like every [rate limit](#ip-addresses). An [admin store](#admin-store) counts leads and handoffs per bot and day, without values.
 - **When delivery fails,** `onError` receives the error's class name, never its message. The visitor is told, or their message is saved through `onLead`.
+
+### Consent records
+
+A bot with [`consent`](consent.md) and `record`, its default, records each acceptance once per conversation.
+
+- **In the conversation:** a fixed developer note with the text's version, the time, the language and a hash of the text shown. Never a name, an address or content. It is stored where the conversation is, at the model provider or in your own store, sent to the model provider with the conversation, and deleted with it.
+- **In the reports:** `onTranscript`, `onLead` and `onHandoff` get the same facts as `consent`, so wherever you keep those reports, you keep the acceptance with them.
+- **In the browser:** nothing new ([What it stores](#what-it-stores)).
 
 ### Live chat
 
